@@ -1,0 +1,347 @@
+import copy
+import csv
+import io
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from aisc_plugin_interface import (
+    BaseEvaluationPlugin,
+    ChartType,
+    ConfigCategory,
+    ConfigValueType,
+    InputType,
+    Measure,
+    MetricDirection,
+    MetricVisualization,
+    PluginFeatureFlags,
+    TaskProgress,
+    evaluation_input,
+    project_config,
+)
+
+from .carbon_intensity import ResolvedIntensity, resolve_intensity
+from .config_form import FORM_UI_SCHEMA, ConfigForm
+from .data_input_provider import DataFrameProvider
+from .measurement import MeasurementResult, TrackerSettings
+from .model_input_provider import OnnxModel, OnnxModelProvider
+from .quality import QualityResult
+
+MODEL_INPUT = "model"
+DATASET_INPUT = "test-dataset"
+
+DEFAULT_COUNTRY = "LUX"
+
+# Project settings
+COUNTRY_SETTING = "energy_country_iso_code"
+REGION_SETTING = "energy_region"
+INTENSITY_SETTING = "energy_carbon_intensity_g_per_kwh"
+PUE_SETTING = "energy_pue"
+CPU_POWER_SETTING = "energy_cpu_power_watts"
+ZONE_SETTING = "electricity_maps_zone"
+TOKEN_SECRET = "electricity_maps_api_token"
+
+# Metric name -> (unit, direction, description)
+METRICS: dict[str, tuple[str, MetricDirection, str]] = {
+    "Energy Consumed": ("kWh", MetricDirection.LOWER_IS_BETTER, "Total energy over all measured passes"),
+    "Energy per 1k Inferences": ("Wh", MetricDirection.LOWER_IS_BETTER, "Energy per 1,000 predicted rows"),
+    "CPU Energy": ("kWh", MetricDirection.LOWER_IS_BETTER, "CPU share of the total energy"),
+    "RAM Energy": ("kWh", MetricDirection.LOWER_IS_BETTER, "RAM share of the total energy"),
+    "GPU Energy": ("kWh", MetricDirection.LOWER_IS_BETTER, "GPU share of the total energy"),
+    "CO2 Emissions": ("kg CO2eq", MetricDirection.LOWER_IS_BETTER, "Total emissions over all measured passes"),
+    "Emissions per 1k Inferences": ("g CO2eq", MetricDirection.LOWER_IS_BETTER, "Emissions per 1,000 predicted rows"),
+    "Mean Latency": ("ms", MetricDirection.LOWER_IS_BETTER, "Mean latency per batch"),
+    "P95 Latency": ("ms", MetricDirection.LOWER_IS_BETTER, "95th percentile latency per batch"),
+    "Throughput": ("rows/s", MetricDirection.HIGHER_IS_BETTER, "Predicted rows per second of inference time"),
+    "Average Power": ("W", MetricDirection.LOWER_IS_BETTER, "Mean power draw during measurement"),
+    "CPU Utilization": ("%", MetricDirection.NEUTRAL, "Mean CPU utilization during measurement"),
+    "Carbon Intensity": ("g CO2eq/kWh", MetricDirection.NEUTRAL, "Grid carbon intensity used for emissions"),
+    "Model Quality": ("", MetricDirection.HIGHER_IS_BETTER, "Accuracy (classification) or R² (regression)"),
+    "Energy Savings vs FP32": ("%", MetricDirection.HIGHER_IS_BETTER, "Energy per inference saved by INT8"),
+    "Quality Delta vs FP32": ("", MetricDirection.HIGHER_IS_BETTER, "INT8 quality minus FP32 quality"),
+}
+
+
+@dataclass(slots=True)
+class VariantOutput:
+    measurement: MeasurementResult
+    quality: QualityResult | None = None
+
+
+@dataclass(slots=True)
+class EvaluationOutput:
+    intensity: ResolvedIntensity
+    variants: list[VariantOutput] = field(default_factory=list)
+
+
+@project_config(COUNTRY_SETTING, "Country for carbon intensity (ISO alpha-3, e.g. LUX)", ConfigCategory.VARIABLES, ConfigValueType.STRING, required=False)
+@project_config(REGION_SETTING, "Region for carbon intensity (USA, Canada and Nordic countries only)", ConfigCategory.VARIABLES, ConfigValueType.STRING, required=False)
+@project_config(INTENSITY_SETTING, "Grid carbon intensity (gCO2eq/kWh)", ConfigCategory.VARIABLES, ConfigValueType.NUMBER, required=False)
+@project_config(PUE_SETTING, "Data centre PUE (default 1.0)", ConfigCategory.VARIABLES, ConfigValueType.NUMBER, required=False)
+@project_config(CPU_POWER_SETTING, "CPU power (W) for estimates without hardware meters", ConfigCategory.VARIABLES, ConfigValueType.NUMBER, required=False)
+@project_config(ZONE_SETTING, "Electricity Maps zone (e.g. LU, GR, DE)", ConfigCategory.VARIABLES, ConfigValueType.STRING, required=False)
+@project_config(TOKEN_SECRET, "Electricity Maps API token", ConfigCategory.SECRETS, ConfigValueType.STRING, required=False)
+@evaluation_input(name=MODEL_INPUT, label="Model (ONNX)", input_provider_class=OnnxModelProvider, input_type=InputType.MODEL)
+@evaluation_input(name=DATASET_INPUT, label="Test Dataset", input_provider_class=DataFrameProvider, input_type=InputType.DATASET)
+class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
+    plugin_name = "Inference Energy & Carbon Footprint"
+    ui_icon = "eco"
+    form_ui_schema = FORM_UI_SCHEMA
+    description = """
+        Runs the model over the test dataset while [CodeCarbon](https://codecarbon.io) tracks
+        energy, and reports energy, CO2 emissions, latency and throughput per variant.
+        With **Compare with INT8** a dynamically quantized copy of the model is measured too.
+
+        **Measured or estimated.** Each result has a `measurement_mode` dimension.
+        `measured-rapl` / `measured-*` come from hardware counters (Linux hosts with
+        `/sys/class/powercap` mounted into the evaluation container). On Docker Desktop
+        (macOS, Windows) no counters are visible and energy is `estimated-tdp` from CPU load
+        and the CPU's rated power. Set the project's CPU power setting to your chip's
+        wattage for a better estimate. Comparisons between variants stay meaningful either way.
+
+        **Carbon intensity** (`intensity_source` dimension), first available wins:
+        1. `user`: the value in this form, or the project's carbon intensity setting.
+           Look up your region on [Electricity Maps](https://app.electricitymaps.com).
+        2. `electricity-maps-live`: live value, when the project has an Electricity Maps
+           token and zone and the sandbox has internet access.
+        3. `country-average`: CodeCarbon's bundled yearly average for the project's
+           country (default LUX). Works offline.
+    """
+
+    @property
+    def feature_flags(self) -> PluginFeatureFlags:
+        return PluginFeatureFlags(can_parse_config_from_dataset=True)
+
+    def parse_config_from_dataset(self, file_content: bytes) -> dict | None:
+        df = DataFrameProvider(file_content).get_data()
+        return ConfigForm(dataset_columns=[str(c) for c in df.columns]).model_dump(mode="json")
+
+    def on_config_change(self, form_data: ConfigForm | None) -> tuple[ConfigForm | None, dict, dict]:
+        config_schema, ui_schema = self.get_full_schema()
+        ui_schema = copy.deepcopy(ui_schema)
+        if form_data is None:
+            return None, config_schema, ui_schema
+
+        form_dict = form_data.model_dump() if isinstance(form_data, ConfigForm) else form_data
+        columns = form_dict.get("dataset_columns") or []
+        target = config_schema.get("properties", {}).get("target_feature")
+        if columns and target is not None:
+            # Replace the free-text anyOf with a dropdown of dataset columns
+            target.pop("anyOf", None)
+            target["type"] = "string"
+            target["enum"] = ["", *columns]
+        return form_data, config_schema, ui_schema
+
+    # ========================== Evaluation ==========================
+
+    def evaluate(self, config_data: dict) -> EvaluationOutput:
+        from .measurement import measure_inference
+        from .model_input_provider import quantize_int8
+        from .onnx_feeds import build_feeds
+        from .quality import compute_quality
+
+        config = self.validate_config_form_data(config_data)
+        model: OnnxModel | None = self.get_input_data(MODEL_INPUT)
+        df = self.get_input_data(DATASET_INPUT)
+        if model is None or df is None:
+            raise ValueError("Both an ONNX model and a test dataset are required")
+        if df.empty:
+            raise ValueError("The test dataset is empty")
+
+        target = config.target_feature
+        if target is not None and target not in df.columns:
+            raise ValueError(f"Target column '{target}' is not in the dataset")
+        features = df.drop(columns=[target]) if target else df
+        y_true = df[target].to_numpy() if target else None
+
+        intensity = resolve_intensity(
+            user_value=config.carbon_intensity_g_per_kwh or self._number_setting(INTENSITY_SETTING),
+            api_token=self.get_secret(TOKEN_SECRET),
+            zone=self.get_project_setting(ZONE_SETTING),
+        )
+        settings = TrackerSettings(
+            country_iso_code=(config.country_iso_code or self.get_project_setting(COUNTRY_SETTING) or DEFAULT_COUNTRY).upper(),
+            region=self.get_project_setting(REGION_SETTING) or None,
+            tracking_mode=config.tracking_mode.value,
+            pue=self._number_setting(PUE_SETTING) or 1.0,
+            carbon_intensity_g_per_kwh=intensity.forced_g_per_kwh,
+            cpu_power_watts=self._number_setting(CPU_POWER_SETTING),
+        )
+        self.logger.info("Carbon intensity source: %s, tracker settings: %s", intensity.source.value, settings)
+
+        variants: list[tuple[str, OnnxModel]] = [("fp32", model)]
+        if config.compare_int8:
+            try:
+                variants.append(("int8", quantize_int8(model)))
+            except Exception:
+                self.logger.exception("INT8 quantization failed; only the original model is measured")
+
+        output = EvaluationOutput(intensity=intensity)
+        for index, (variant, variant_model) in enumerate(variants):
+            session = variant_model.session()
+            feeds = build_feeds(session, features)
+
+            def on_pass(passes: int, elapsed: float, index: int = index, variant: str = variant) -> None:
+                done = max(passes / config.repetitions, elapsed / config.min_duration_seconds if config.min_duration_seconds else 1.0)
+                self.report_progress(
+                    TaskProgress(
+                        progress=min((index + min(done, 1.0)) / len(variants), 1.0),
+                        extra={"desc": f"Measuring {variant}", "variant": variant, "passes": passes},
+                    )
+                )
+
+            measurement = measure_inference(
+                variant,
+                session,
+                feeds,
+                len(features),
+                settings,
+                batch_size=config.batch_size,
+                warmup_runs=config.warmup_runs,
+                repetitions=config.repetitions,
+                min_duration_s=config.min_duration_seconds,
+                on_pass=on_pass,
+            )
+            self.logger.info(
+                "%s: %.6f kWh over %d inferences (%s)",
+                variant,
+                measurement.energy_kwh,
+                measurement.inferences,
+                measurement.measurement_mode,
+            )
+
+            quality = None
+            if y_true is not None:
+                predictions = session.run([session.get_outputs()[0].name], feeds)[0]
+                quality = compute_quality(y_true, predictions, config.task_type)
+            output.variants.append(VariantOutput(measurement, quality))
+
+        self._upload_reports(output)
+        return output
+
+    def _number_setting(self, key: str) -> float | None:
+        value = self.get_project_setting(key)
+        if value in (None, ""):
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            self.logger.warning("Project setting '%s' is not a number: %r", key, value)
+            return None
+
+    def _upload_reports(self, output: EvaluationOutput) -> None:
+        rows = []
+        for v in output.variants:
+            row = v.measurement.summary()
+            row.pop("hardware")
+            row["intensity_source"] = output.intensity.source.value
+            if v.quality is not None:
+                row.update(quality_metric=v.quality.metric, quality_score=v.quality.score)
+            rows.append(row)
+
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=list({k: None for r in rows for k in r}))
+        writer.writeheader()
+        writer.writerows(rows)
+        self.upload_artifact("energy_summary.csv", buffer.getvalue().encode())
+
+        report = {
+            "intensity_source": output.intensity.source.value,
+            "variants": [
+                {
+                    **v.measurement.summary(),
+                    "batch_latencies_s": v.measurement.batch_latencies_s,
+                    "quality": None if v.quality is None else {"metric": v.quality.metric, "score": v.quality.score},
+                }
+                for v in output.variants
+            ],
+        }
+        self.upload_artifact("energy_report.json", json.dumps(report, indent=2, default=str).encode())
+
+    # ========================== Metrics ==========================
+
+    def get_metrics(self) -> list[str]:
+        return list(METRICS)
+
+    def export_metrics(self, evaluation_output: EvaluationOutput) -> list[Measure]:
+        results: list[Measure] = []
+
+        def add(name: str, score: float, variant: str, m: MeasurementResult, description: str | None = None) -> None:
+            unit, direction, default_description = METRICS[name]
+            results.append(
+                Measure(
+                    name=name,
+                    score=float(score),
+                    unit=unit or None,
+                    direction=direction,
+                    description=description or default_description,
+                    dimensions={
+                        "variant": variant,
+                        "measurement_mode": m.measurement_mode,
+                        "intensity_source": evaluation_output.intensity.source.value,
+                    },
+                )
+            )
+
+        for v in evaluation_output.variants:
+            m = v.measurement
+            add("Energy Consumed", m.energy_kwh, m.variant, m)
+            add("Energy per 1k Inferences", m.energy_wh_per_1k, m.variant, m)
+            add("CPU Energy", m.cpu_energy_kwh, m.variant, m)
+            add("RAM Energy", m.ram_energy_kwh, m.variant, m)
+            if m.gpu_tracked:
+                add("GPU Energy", m.gpu_energy_kwh, m.variant, m)
+            add("CO2 Emissions", m.emissions_kg, m.variant, m)
+            add("Emissions per 1k Inferences", m.emissions_g_per_1k, m.variant, m)
+            add("Mean Latency", m.mean_latency_ms, m.variant, m)
+            add("P95 Latency", m.p95_latency_ms, m.variant, m)
+            add("Throughput", m.throughput, m.variant, m)
+            add("Average Power", m.average_power_w, m.variant, m)
+            add("CPU Utilization", m.cpu_utilization_pct, m.variant, m)
+            add("Carbon Intensity", m.carbon_intensity_g_per_kwh, m.variant, m)
+            if v.quality is not None:
+                add("Model Quality", v.quality.score, m.variant, m, description=v.quality.metric)
+
+        baseline = next((v for v in evaluation_output.variants if v.measurement.variant == "fp32"), None)
+        for v in evaluation_output.variants:
+            if baseline is None or v is baseline:
+                continue
+            m, base = v.measurement, baseline.measurement
+            if base.energy_wh_per_1k > 0:
+                savings = (base.energy_wh_per_1k - m.energy_wh_per_1k) / base.energy_wh_per_1k * 100
+                add("Energy Savings vs FP32", savings, m.variant, m)
+            if v.quality is not None and baseline.quality is not None:
+                add("Quality Delta vs FP32", v.quality.score - baseline.quality.score, m.variant, m, description=v.quality.metric)
+
+        return results
+
+    def get_metric_visualizations(self, config_data: dict) -> list[MetricVisualization]:
+        def bars(metrics: list[str], title: str, description: str) -> MetricVisualization:
+            return MetricVisualization(
+                chart_type=ChartType.BARS,
+                metrics=metrics,
+                title=title,
+                description=description,
+                group_by_dimensions=["variant"],
+            )
+
+        visualizations = [
+            bars(["Energy per 1k Inferences"], "Energy per 1,000 Inferences (Wh)", "Lower is better"),
+            bars(["Emissions per 1k Inferences"], "Emissions per 1,000 Inferences (g CO2eq)", "Lower is better"),
+            bars(["Mean Latency", "P95 Latency"], "Latency per Batch (ms)", "Lower is better"),
+            bars(["Throughput"], "Throughput (rows/s)", "Higher is better"),
+        ]
+
+        try:
+            config = self.validate_config_form_data(config_data)
+        except Exception:
+            config = None
+        if config is not None and config.target_feature:
+            visualizations.append(bars(["Model Quality"], "Model Quality", "Accuracy or R², higher is better"))
+        if config is not None and config.compare_int8:
+            visualizations.append(
+                bars(["Energy Savings vs FP32"], "INT8 Energy Savings (%)", "Energy per inference saved by quantization")
+            )
+
+        visualizations.append(MetricVisualization(chart_type=ChartType.TABLE, metrics=self.get_metrics(), title="All Metrics"))
+        return visualizations

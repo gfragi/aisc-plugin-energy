@@ -1,0 +1,249 @@
+"""Energy measurement of ONNX inference with CodeCarbon."""
+
+import glob
+import logging
+import statistics
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from .onnx_feeds import Feeds, batch_slices, slice_feeds
+
+if TYPE_CHECKING:
+    from codecarbon import OfflineEmissionsTracker
+    from onnxruntime import InferenceSession
+
+logger = logging.getLogger(__name__)
+
+RAPL_ENERGY_FILES = "/sys/class/powercap/intel-rapl*/energy_uj"
+
+# CodeCarbon CPU backends -> how the reported energy was obtained
+CPU_MODE_LABELS = {
+    "intel_rapl": "measured-rapl",
+    "windows_emi": "measured-windows-emi",
+    "intel_power_gadget": "measured-power-gadget",
+    "cpu_load": "estimated-tdp",
+    "constant": "estimated-tdp",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class TrackerSettings:
+    country_iso_code: str
+    region: str | None = None
+    tracking_mode: str = "process"
+    pue: float = 1.0
+    carbon_intensity_g_per_kwh: float | None = None
+    cpu_power_watts: float | None = None
+    measure_power_secs: float = 0.5
+
+
+@dataclass(slots=True)
+class MeasurementResult:
+    variant: str
+    passes: int
+    rows: int
+    duration_s: float
+    energy_kwh: float
+    cpu_energy_kwh: float
+    ram_energy_kwh: float
+    gpu_energy_kwh: float
+    emissions_kg: float
+    cpu_utilization_pct: float
+    measurement_mode: str
+    gpu_tracked: bool
+    batch_latencies_s: list[float] = field(default_factory=list, repr=False)
+    hardware: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def inferences(self) -> int:
+        return self.passes * self.rows
+
+    @property
+    def energy_wh_per_1k(self) -> float:
+        return self.energy_kwh * 1000 / self.inferences * 1000 if self.inferences else 0.0
+
+    @property
+    def emissions_g_per_1k(self) -> float:
+        return self.emissions_kg * 1000 / self.inferences * 1000 if self.inferences else 0.0
+
+    @property
+    def average_power_w(self) -> float:
+        return self.energy_kwh * 3_600_000 / self.duration_s if self.duration_s > 0 else 0.0
+
+    @property
+    def carbon_intensity_g_per_kwh(self) -> float:
+        return self.emissions_kg * 1000 / self.energy_kwh if self.energy_kwh > 0 else 0.0
+
+    @property
+    def mean_latency_ms(self) -> float:
+        return statistics.fmean(self.batch_latencies_s) * 1000 if self.batch_latencies_s else 0.0
+
+    @property
+    def p95_latency_ms(self) -> float:
+        if not self.batch_latencies_s:
+            return 0.0
+        if len(self.batch_latencies_s) == 1:
+            return self.batch_latencies_s[0] * 1000
+        return statistics.quantiles(self.batch_latencies_s, n=20, method="inclusive")[-1] * 1000
+
+    @property
+    def throughput(self) -> float:
+        busy = sum(self.batch_latencies_s)
+        return self.inferences / busy if busy > 0 else 0.0
+
+    def summary(self) -> dict[str, Any]:
+        data = asdict(self)
+        data.pop("batch_latencies_s")
+        data.update(
+            inferences=self.inferences,
+            energy_wh_per_1k=self.energy_wh_per_1k,
+            emissions_g_per_1k=self.emissions_g_per_1k,
+            average_power_w=self.average_power_w,
+            carbon_intensity_g_per_kwh=self.carbon_intensity_g_per_kwh,
+            mean_latency_ms=self.mean_latency_ms,
+            p95_latency_ms=self.p95_latency_ms,
+            throughput=self.throughput,
+        )
+        return data
+
+
+def rapl_readable() -> bool:
+    """Whether RAPL energy counters are visible and readable (Linux, powercap mounted, enough permissions)."""
+    for path in glob.glob(RAPL_ENERGY_FILES):
+        try:
+            with open(path) as f:
+                f.read()
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def create_tracker(settings: TrackerSettings) -> "OfflineEmissionsTracker":
+    from codecarbon import OfflineEmissionsTracker
+
+    kwargs: dict[str, Any] = dict(
+        project_name="aisc-energy-footprint",
+        country_iso_code=settings.country_iso_code,
+        tracking_mode=settings.tracking_mode,
+        measure_power_secs=settings.measure_power_secs,
+        pue=settings.pue,
+        save_to_file=False,
+        log_level="error",
+        allow_multiple_runs=True,
+    )
+    if settings.region:
+        kwargs["region"] = settings.region
+    if settings.carbon_intensity_g_per_kwh is not None:
+        kwargs["force_carbon_intensity_g_co2e_kwh"] = settings.carbon_intensity_g_per_kwh
+    # CodeCarbon skips hardware meters when a CPU power is forced, so only use it as an estimate fallback
+    if settings.cpu_power_watts is not None:
+        if rapl_readable():
+            logger.info("RAPL is available; ignoring the configured CPU power of %s W", settings.cpu_power_watts)
+        else:
+            kwargs["force_cpu_power"] = settings.cpu_power_watts
+
+    return OfflineEmissionsTracker(**kwargs)
+
+
+def detect_measurement_mode(tracker: "OfflineEmissionsTracker", cpu_power_forced: bool) -> tuple[str, bool]:
+    """How CodeCarbon obtained CPU energy, and whether a GPU was tracked."""
+    from codecarbon.external.hardware import CPU, GPU, AppleSiliconChip
+
+    mode = "estimated-tdp"
+    gpu_tracked = False
+    for hardware in getattr(tracker, "_hardware", []):
+        if isinstance(hardware, AppleSiliconChip):
+            mode = "measured-powermetrics"
+        elif isinstance(hardware, CPU):
+            mode = CPU_MODE_LABELS.get(getattr(hardware, "_mode", ""), "estimated-tdp")
+        elif isinstance(hardware, GPU):
+            gpu_tracked = True
+
+    if mode == "estimated-tdp" and cpu_power_forced:
+        mode = "estimated-user-power"
+    return mode, gpu_tracked
+
+
+def measure_inference(
+    variant: str,
+    session: "InferenceSession",
+    feeds: Feeds,
+    n_rows: int,
+    settings: TrackerSettings,
+    *,
+    batch_size: int = 0,
+    warmup_runs: int = 3,
+    repetitions: int = 10,
+    min_duration_s: float = 5.0,
+    on_pass: Callable[[int, float], None] | None = None,
+) -> MeasurementResult:
+    """Run repeated inference passes over the dataset while CodeCarbon tracks energy.
+
+    Warm-up passes run outside the tracker. Passes are repeated until both
+    `repetitions` and `min_duration_s` are reached, because runs much shorter
+    than CodeCarbon's sampling interval give unreliable readings.
+    """
+    output_names = [session.get_outputs()[0].name]
+    batches = [slice_feeds(feeds, rows) for rows in batch_slices(n_rows, batch_size)]
+
+    def run_pass(latencies: list[float] | None = None) -> None:
+        for batch in batches:
+            start = time.perf_counter()
+            session.run(output_names, batch)
+            if latencies is not None:
+                latencies.append(time.perf_counter() - start)
+
+    for _ in range(warmup_runs):
+        run_pass()
+
+    tracker = create_tracker(settings)
+    latencies: list[float] = []
+    passes = 0
+    tracker.start()
+    try:
+        started = time.perf_counter()
+        elapsed = 0.0
+        while passes < repetitions or elapsed < min_duration_s:
+            run_pass(latencies)
+            passes += 1
+            elapsed = time.perf_counter() - started
+            if on_pass is not None:
+                on_pass(passes, elapsed)
+    finally:
+        tracker.stop()
+
+    data = tracker.final_emissions_data
+    mode, gpu_tracked = detect_measurement_mode(
+        tracker, cpu_power_forced=getattr(tracker, "_force_cpu_power", None) is not None
+    )
+    return MeasurementResult(
+        variant=variant,
+        passes=passes,
+        rows=n_rows,
+        duration_s=float(data.duration),
+        energy_kwh=float(data.energy_consumed),
+        cpu_energy_kwh=float(data.cpu_energy),
+        ram_energy_kwh=float(data.ram_energy),
+        gpu_energy_kwh=float(data.gpu_energy),
+        emissions_kg=float(data.emissions),
+        cpu_utilization_pct=float(data.cpu_utilization_percent),
+        measurement_mode=mode,
+        gpu_tracked=gpu_tracked,
+        batch_latencies_s=latencies,
+        hardware=dict(
+            os=data.os,
+            cpu_model=data.cpu_model,
+            cpu_count=data.cpu_count,
+            gpu_model=data.gpu_model,
+            gpu_count=data.gpu_count,
+            ram_total_size_gb=data.ram_total_size,
+            country_iso_code=data.country_iso_code,
+            region=data.region,
+            tracking_mode=data.tracking_mode,
+            pue=data.pue,
+            codecarbon_version=data.codecarbon_version,
+        ),
+    )

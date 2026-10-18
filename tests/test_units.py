@@ -1,0 +1,73 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from energy_footprint.carbon_intensity import IntensitySource, resolve_intensity
+from energy_footprint.config_form import ConfigForm, TaskType
+from energy_footprint.onnx_feeds import batch_slices
+from energy_footprint.quality import compute_quality, infer_task
+
+
+def test_intensity_precedence(monkeypatch):
+    calls = []
+
+    def fake_fetch(token, zone):
+        calls.append((token, zone))
+        return 42.0
+
+    monkeypatch.setattr("energy_footprint.carbon_intensity.fetch_live_intensity", fake_fetch)
+
+    assert resolve_intensity(150.0, "tok", "LU").source == IntensitySource.USER
+    assert calls == []
+
+    live = resolve_intensity(None, "tok", "LU")
+    assert live.source == IntensitySource.ELECTRICITY_MAPS_LIVE and live.forced_g_per_kwh == 42.0
+
+    assert resolve_intensity(None, "tok", None).source == IntensitySource.COUNTRY_AVERAGE
+    assert resolve_intensity(None, None, "LU").source == IntensitySource.COUNTRY_AVERAGE
+
+
+def test_intensity_falls_back_when_offline(monkeypatch):
+    monkeypatch.setattr("energy_footprint.carbon_intensity.fetch_live_intensity", lambda token, zone: None)
+    resolved = resolve_intensity(None, "tok", "LU")
+    assert resolved.source == IntensitySource.COUNTRY_AVERAGE and resolved.forced_g_per_kwh is None
+
+
+def test_batch_slices():
+    assert batch_slices(10, 0) == [slice(0, 10)]
+    assert batch_slices(10, 4) == [slice(0, 4), slice(4, 8), slice(8, 10)]
+
+
+def test_task_inference():
+    assert infer_task(np.array([0, 1, 1])) == TaskType.CLASSIFICATION
+    assert infer_task(np.array([0.0, 1.0, 1.0])) == TaskType.CLASSIFICATION
+    assert infer_task(np.array([0.5, 1.2, 3.3])) == TaskType.REGRESSION
+
+
+def test_quality_handles_probabilities_and_strings():
+    proba = np.array([[0.9, 0.1], [0.2, 0.8]])
+    assert compute_quality(np.array([0, 1]), proba, TaskType.AUTO).score == 1.0
+    assert compute_quality(np.array(["a", "b"]), np.array(["a", "a"]), TaskType.AUTO).score == 0.5
+
+
+def test_config_validation():
+    config = ConfigForm.model_validate({"target_feature": "", "country_iso_code": "grc"})
+    assert config.target_feature is None and config.country_iso_code == "GRC"
+    with pytest.raises(ValueError):
+        ConfigForm.model_validate({"country_iso_code": "GR"})
+
+
+def test_feeds_per_column_inputs():
+    from energy_footprint.onnx_feeds import build_feeds
+
+    class Node:
+        def __init__(self, name, type_):
+            self.name, self.type, self.shape = name, type_, [None, 1]
+
+    class Session:
+        def get_inputs(self):
+            return [Node("capital_gain", "tensor(float)"), Node("city", "tensor(string)")]
+
+    feeds = build_feeds(Session(), pd.DataFrame({"capital-gain": [1, 2], "city": ["a", "b"]}))
+    assert feeds["capital_gain"].dtype == np.float32 and feeds["capital_gain"].shape == (2, 1)
+    assert feeds["city"].dtype == object

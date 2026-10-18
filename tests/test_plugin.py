@@ -1,0 +1,121 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from conftest import FAST_CONFIG, load
+from energy_footprint.carbon_intensity import IntensitySource
+
+
+def by_name(measures, name, variant=None):
+    return [m for m in measures if m.name == name and (variant is None or m.dimensions["variant"] == variant)]
+
+
+def test_plugin_metadata(plugin):
+    assert plugin.display_name == "Inference Energy & Carbon Footprint"
+    assert plugin.display_icon == "eco"
+    assert [d.name for d in plugin.input_definitions] == ["test-dataset", "model"]
+    keys = {d.key for d in plugin.project_config_definitions}
+    assert "electricity_maps_api_token" in keys
+    assert all(not d.required for d in plugin.project_config_definitions)
+
+
+def test_parse_config_and_target_dropdown(plugin, classification_sample):
+    config = plugin.parse_config_from_dataset(classification_sample[1])
+    assert config["dataset_columns"][-1] == "target"
+
+    _, schema, _ = plugin.on_config_change(plugin.validate_config_form_data(config))
+    assert schema["properties"]["target_feature"]["enum"] == ["", *config["dataset_columns"]]
+
+
+def test_evaluate_classification_with_int8(plugin, classification_sample):
+    load(plugin, classification_sample)
+    config = {**FAST_CONFIG, "target_feature": "target", "carbon_intensity_g_per_kwh": 100.0}
+    output = plugin.evaluate(config)
+    measures = plugin.export_metrics(output)
+
+    assert {m.name for m in measures} <= set(plugin.get_metrics())
+    assert {m.dimensions["variant"] for m in measures} == {"fp32", "int8"}
+
+    for variant in ("fp32", "int8"):
+        energy = by_name(measures, "Energy Consumed", variant)[0]
+        emissions = by_name(measures, "CO2 Emissions", variant)[0]
+        assert energy.score > 0
+        assert by_name(measures, "Mean Latency", variant)[0].score > 0
+        assert by_name(measures, "Throughput", variant)[0].score > 0
+        # User intensity: emissions are exactly energy x intensity
+        assert emissions.score == pytest.approx(energy.score * 100.0 / 1000, rel=1e-6)
+        assert emissions.dimensions["intensity_source"] == IntensitySource.USER.value
+        assert emissions.dimensions["measurement_mode"].startswith(("measured-", "estimated-"))
+
+    quality = by_name(measures, "Model Quality", "fp32")[0]
+    assert quality.description == "Accuracy"
+    assert 0.5 < quality.score <= 1.0
+    assert by_name(measures, "Energy Savings vs FP32", "int8")
+    assert by_name(measures, "Quality Delta vs FP32", "int8")
+
+
+def test_evaluate_regression_without_int8(plugin, regression_sample):
+    load(plugin, regression_sample)
+    output = plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False})
+    measures = plugin.export_metrics(output)
+
+    assert {m.dimensions["variant"] for m in measures} == {"fp32"}
+    assert by_name(measures, "Model Quality")[0].description == "R²"
+    assert not by_name(measures, "Energy Savings vs FP32")
+
+
+def test_no_target_means_no_quality(plugin, classification_sample):
+    load(plugin, classification_sample)
+    # Without a target the target column is still in the data, so drop it from the dataset
+    model, dataset = classification_sample
+    df = pd.read_csv(pd.io.common.BytesIO(dataset)).drop(columns=["target"])
+    plugin.set_input_content("test-dataset", df.to_csv(index=False).encode())
+
+    measures = plugin.export_metrics(plugin.evaluate({**FAST_CONFIG, "compare_int8": False}))
+    assert not by_name(measures, "Model Quality")
+    assert by_name(measures, "Carbon Intensity")[0].dimensions["intensity_source"] == "country-average"
+
+
+def test_country_average_uses_project_country(plugin, classification_sample):
+    load(plugin, classification_sample)
+    plugin._set_project_settings({"energy_country_iso_code": "FRA"})
+    output = plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False})
+    fra = output.variants[0].measurement
+
+    plugin._set_project_settings({"energy_country_iso_code": "POL"})
+    pol = plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False}).variants[0].measurement
+
+    assert fra.hardware["country_iso_code"] == "FRA"
+    # France's grid (nuclear) is far cleaner than Poland's (coal)
+    assert fra.carbon_intensity_g_per_kwh < pol.carbon_intensity_g_per_kwh
+
+
+def test_missing_target_column_raises(plugin, classification_sample):
+    load(plugin, classification_sample)
+    with pytest.raises(ValueError, match="not in the dataset"):
+        plugin.evaluate({**FAST_CONFIG, "target_feature": "nope"})
+
+
+def test_artifacts_uploaded(plugin, classification_sample):
+    uploaded = {}
+    plugin._set_artifact_callback(lambda name, content: uploaded.update({name: content}))
+    load(plugin, classification_sample)
+    plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False})
+    assert set(uploaded) == {"energy_summary.csv", "energy_report.json"}
+    assert b"energy_wh_per_1k" in uploaded["energy_summary.csv"]
+
+
+def test_visualizations_reference_known_metrics(plugin):
+    metrics = set(plugin.get_metrics())
+    for viz in plugin.get_metric_visualizations({"target_feature": "target", "compare_int8": True}):
+        assert set(viz.metrics) <= metrics
+
+
+def test_progress_reported(plugin, classification_sample):
+    progress = []
+    plugin._set_progress_callback(progress.append)
+    load(plugin, classification_sample)
+    plugin.evaluate({**FAST_CONFIG, "compare_int8": True, "target_feature": "target"})
+    values = [p.progress for p in progress]
+    assert values == sorted(values) and values[-1] == pytest.approx(1.0)
+    assert np.all(np.array(values) <= 1.0)
