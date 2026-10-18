@@ -1,8 +1,10 @@
+import io
+
 import numpy as np
 import pandas as pd
 import pytest
-
 from conftest import FAST_CONFIG, load
+
 from energy_footprint.carbon_intensity import IntensitySource
 
 
@@ -66,9 +68,8 @@ def test_evaluate_regression_without_int8(plugin, regression_sample):
 
 def test_no_target_means_no_quality(plugin, classification_sample):
     load(plugin, classification_sample)
-    # Without a target the target column is still in the data, so drop it from the dataset
-    model, dataset = classification_sample
-    df = pd.read_csv(pd.io.common.BytesIO(dataset)).drop(columns=["target"])
+    # Without a target the target column would be fed to the model, so drop it from the dataset
+    df = pd.read_csv(io.BytesIO(classification_sample[1])).drop(columns=["target"])
     plugin.set_input_content("test-dataset", df.to_csv(index=False).encode())
 
     measures = plugin.export_metrics(plugin.evaluate({**FAST_CONFIG, "compare_int8": False}))

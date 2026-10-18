@@ -36,7 +36,7 @@ def fetch_live_intensity(api_token: str, zone: str, timeout: float = ELECTRICITY
         )
         response.raise_for_status()
         value = response.json().get("carbonIntensity")
-    except Exception as e:
+    except (requests.RequestException, ValueError) as e:
         logger.warning("Electricity Maps lookup for zone '%s' failed: %s", zone, e)
         return None
 

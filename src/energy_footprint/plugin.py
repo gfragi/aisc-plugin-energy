@@ -3,7 +3,6 @@ import csv
 import io
 import json
 from dataclasses import dataclass, field
-from typing import Any
 
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
@@ -19,6 +18,7 @@ from aisc_plugin_interface import (
     evaluation_input,
     project_config,
 )
+from pydantic import ValidationError
 
 from .carbon_intensity import ResolvedIntensity, resolve_intensity
 from .config_form import FORM_UI_SCHEMA, ConfigForm
@@ -74,15 +74,53 @@ class EvaluationOutput:
     variants: list[VariantOutput] = field(default_factory=list)
 
 
-@project_config(COUNTRY_SETTING, "Country for carbon intensity (ISO alpha-3, e.g. LUX)", ConfigCategory.VARIABLES, ConfigValueType.STRING, required=False)
-@project_config(REGION_SETTING, "Region for carbon intensity (USA, Canada and Nordic countries only)", ConfigCategory.VARIABLES, ConfigValueType.STRING, required=False)
-@project_config(INTENSITY_SETTING, "Grid carbon intensity (gCO2eq/kWh)", ConfigCategory.VARIABLES, ConfigValueType.NUMBER, required=False)
-@project_config(PUE_SETTING, "Data centre PUE (default 1.0)", ConfigCategory.VARIABLES, ConfigValueType.NUMBER, required=False)
-@project_config(CPU_POWER_SETTING, "CPU power (W) for estimates without hardware meters", ConfigCategory.VARIABLES, ConfigValueType.NUMBER, required=False)
-@project_config(ZONE_SETTING, "Electricity Maps zone (e.g. LU, GR, DE)", ConfigCategory.VARIABLES, ConfigValueType.STRING, required=False)
-@project_config(TOKEN_SECRET, "Electricity Maps API token", ConfigCategory.SECRETS, ConfigValueType.STRING, required=False)
-@evaluation_input(name=MODEL_INPUT, label="Model (ONNX)", input_provider_class=OnnxModelProvider, input_type=InputType.MODEL)
-@evaluation_input(name=DATASET_INPUT, label="Test Dataset", input_provider_class=DataFrameProvider, input_type=InputType.DATASET)
+@project_config(
+    COUNTRY_SETTING,
+    "Country for carbon intensity (ISO alpha-3, e.g. LUX)",
+    ConfigCategory.VARIABLES,
+    ConfigValueType.STRING,
+    required=False,
+)
+@project_config(
+    REGION_SETTING,
+    "Region for carbon intensity (USA, Canada and Nordic countries only)",
+    ConfigCategory.VARIABLES,
+    ConfigValueType.STRING,
+    required=False,
+)
+@project_config(
+    INTENSITY_SETTING,
+    "Grid carbon intensity (gCO2eq/kWh)",
+    ConfigCategory.VARIABLES,
+    ConfigValueType.NUMBER,
+    required=False,
+)
+@project_config(
+    PUE_SETTING, "Data centre PUE (default 1.0)", ConfigCategory.VARIABLES, ConfigValueType.NUMBER, required=False
+)
+@project_config(
+    CPU_POWER_SETTING,
+    "CPU power (W) for estimates without hardware meters",
+    ConfigCategory.VARIABLES,
+    ConfigValueType.NUMBER,
+    required=False,
+)
+@project_config(
+    ZONE_SETTING,
+    "Electricity Maps zone (e.g. LU, GR, DE)",
+    ConfigCategory.VARIABLES,
+    ConfigValueType.STRING,
+    required=False,
+)
+@project_config(
+    TOKEN_SECRET, "Electricity Maps API token", ConfigCategory.SECRETS, ConfigValueType.STRING, required=False
+)
+@evaluation_input(
+    name=MODEL_INPUT, label="Model (ONNX)", input_provider_class=OnnxModelProvider, input_type=InputType.MODEL
+)
+@evaluation_input(
+    name=DATASET_INPUT, label="Test Dataset", input_provider_class=DataFrameProvider, input_type=InputType.DATASET
+)
 class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
     plugin_name = "Inference Energy & Carbon Footprint"
     ui_icon = "eco"
@@ -160,7 +198,9 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             zone=self.get_project_setting(ZONE_SETTING),
         )
         settings = TrackerSettings(
-            country_iso_code=(config.country_iso_code or self.get_project_setting(COUNTRY_SETTING) or DEFAULT_COUNTRY).upper(),
+            country_iso_code=(
+                config.country_iso_code or self.get_project_setting(COUNTRY_SETTING) or DEFAULT_COUNTRY
+            ).upper(),
             region=self.get_project_setting(REGION_SETTING) or None,
             tracking_mode=config.tracking_mode.value,
             pue=self._number_setting(PUE_SETTING) or 1.0,
@@ -182,7 +222,10 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             feeds = build_feeds(session, features)
 
             def on_pass(passes: int, elapsed: float, index: int = index, variant: str = variant) -> None:
-                done = max(passes / config.repetitions, elapsed / config.min_duration_seconds if config.min_duration_seconds else 1.0)
+                done = max(
+                    passes / config.repetitions,
+                    elapsed / config.min_duration_seconds if config.min_duration_seconds else 1.0,
+                )
                 self.report_progress(
                     TaskProgress(
                         progress=min((index + min(done, 1.0)) / len(variants), 1.0),
@@ -311,7 +354,13 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                 savings = (base.energy_wh_per_1k - m.energy_wh_per_1k) / base.energy_wh_per_1k * 100
                 add("Energy Savings vs FP32", savings, m.variant, m)
             if v.quality is not None and baseline.quality is not None:
-                add("Quality Delta vs FP32", v.quality.score - baseline.quality.score, m.variant, m, description=v.quality.metric)
+                add(
+                    "Quality Delta vs FP32",
+                    v.quality.score - baseline.quality.score,
+                    m.variant,
+                    m,
+                    description=v.quality.metric,
+                )
 
         return results
 
@@ -334,14 +383,18 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
 
         try:
             config = self.validate_config_form_data(config_data)
-        except Exception:
+        except ValidationError:
             config = None
         if config is not None and config.target_feature:
             visualizations.append(bars(["Model Quality"], "Model Quality", "Accuracy or R², higher is better"))
         if config is not None and config.compare_int8:
             visualizations.append(
-                bars(["Energy Savings vs FP32"], "INT8 Energy Savings (%)", "Energy per inference saved by quantization")
+                bars(
+                    ["Energy Savings vs FP32"], "INT8 Energy Savings (%)", "Energy per inference saved by quantization"
+                )
             )
 
-        visualizations.append(MetricVisualization(chart_type=ChartType.TABLE, metrics=self.get_metrics(), title="All Metrics"))
+        visualizations.append(
+            MetricVisualization(chart_type=ChartType.TABLE, metrics=self.get_metrics(), title="All Metrics")
+        )
         return visualizations

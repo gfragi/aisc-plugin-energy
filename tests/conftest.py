@@ -1,6 +1,6 @@
 import pytest
-
 from make_sample_data import make_classification_sample, make_regression_sample
+
 from energy_footprint import InferenceEnergyPlugin
 
 # Keep measurements short in tests

@@ -30,3 +30,6 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "scripts"]
+
+[tool.ruff]
+line-length = 120

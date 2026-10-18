@@ -124,16 +124,17 @@ def rapl_readable() -> bool:
 def create_tracker(settings: TrackerSettings) -> "OfflineEmissionsTracker":
     from codecarbon import OfflineEmissionsTracker
 
-    kwargs: dict[str, Any] = dict(
-        project_name="aisc-energy-footprint",
-        country_iso_code=settings.country_iso_code,
-        tracking_mode=settings.tracking_mode,
-        measure_power_secs=settings.measure_power_secs,
-        pue=settings.pue,
-        save_to_file=False,
-        log_level="error",
-        allow_multiple_runs=True,
-    )
+    kwargs: dict[str, Any] = {
+        "project_name": "aisc-energy-footprint",
+        "country_iso_code": settings.country_iso_code,
+        "tracking_mode": settings.tracking_mode,
+        "measure_power_secs": settings.measure_power_secs,
+        "pue": settings.pue,
+        # Results are reported as measures and artifacts, so CodeCarbon writes no output of its own
+        "output_methods": [],
+        "log_level": "error",
+        "allow_multiple_runs": True,
+    }
     if settings.region:
         kwargs["region"] = settings.region
     if settings.carbon_intensity_g_per_kwh is not None:
@@ -233,17 +234,17 @@ def measure_inference(
         measurement_mode=mode,
         gpu_tracked=gpu_tracked,
         batch_latencies_s=latencies,
-        hardware=dict(
-            os=data.os,
-            cpu_model=data.cpu_model,
-            cpu_count=data.cpu_count,
-            gpu_model=data.gpu_model,
-            gpu_count=data.gpu_count,
-            ram_total_size_gb=data.ram_total_size,
-            country_iso_code=data.country_iso_code,
-            region=data.region,
-            tracking_mode=data.tracking_mode,
-            pue=data.pue,
-            codecarbon_version=data.codecarbon_version,
-        ),
+        hardware={
+            "os": data.os,
+            "cpu_model": data.cpu_model,
+            "cpu_count": data.cpu_count,
+            "gpu_model": data.gpu_model,
+            "gpu_count": data.gpu_count,
+            "ram_total_size_gb": data.ram_total_size,
+            "country_iso_code": data.country_iso_code,
+            "region": data.region,
+            "tracking_mode": data.tracking_mode,
+            "pue": data.pue,
+            "codecarbon_version": data.codecarbon_version,
+        },
     )
