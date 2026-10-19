@@ -120,3 +120,5 @@ def test_progress_reported(plugin, classification_sample):
     values = [p.progress for p in progress]
     assert values == sorted(values) and values[-1] == pytest.approx(1.0)
     assert np.all(np.array(values) <= 1.0)
+    # Throttled: roughly one event per 0.5 s per variant, not one per pass
+    assert len(progress) < 20

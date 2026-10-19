@@ -14,9 +14,11 @@ from sklearn.neural_network import MLPClassifier, MLPRegressor
 
 
 def make_classification_sample(rows: int = 2000, seed: int = 0) -> tuple[bytes, pd.DataFrame]:
-    X, y = make_classification(n_samples=rows, n_features=12, n_informative=8, random_state=seed)
+    X, y = make_classification(n_samples=rows * 2, n_features=12, n_informative=8, flip_y=0.05, random_state=seed)
     X = X.astype(np.float32)
-    model = MLPClassifier(hidden_layer_sizes=(64, 64), max_iter=300, random_state=seed).fit(X, y)
+    # Train on one half, ship the other half as the unseen test dataset
+    model = MLPClassifier(hidden_layer_sizes=(64, 64), max_iter=300, random_state=seed).fit(X[rows:], y[rows:])
+    X, y = X[:rows], y[:rows]
     onnx_model = to_onnx(model, X[:1], options={id(model): {"zipmap": False}})
     df = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
     df["target"] = y
@@ -24,9 +26,10 @@ def make_classification_sample(rows: int = 2000, seed: int = 0) -> tuple[bytes, 
 
 
 def make_regression_sample(rows: int = 2000, seed: int = 0) -> tuple[bytes, pd.DataFrame]:
-    X, y = make_regression(n_samples=rows, n_features=8, noise=5.0, random_state=seed)
+    X, y = make_regression(n_samples=rows * 2, n_features=8, noise=5.0, random_state=seed)
     X = X.astype(np.float32)
-    model = MLPRegressor(hidden_layer_sizes=(64, 64), max_iter=500, random_state=seed).fit(X, y)
+    model = MLPRegressor(hidden_layer_sizes=(64, 64), max_iter=500, random_state=seed).fit(X[rows:], y[rows:])
+    X, y = X[:rows], y[:rows]
     onnx_model = to_onnx(model, X[:1])
     df = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
     df["target"] = y

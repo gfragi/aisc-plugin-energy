@@ -222,7 +222,8 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             feeds = build_feeds(session, features)
 
             def on_pass(passes: int, elapsed: float, index: int = index, variant: str = variant) -> None:
-                done = max(
+                # Measurement ends when both the pass count and the minimum time are reached
+                done = min(
                     passes / config.repetitions,
                     elapsed / config.min_duration_seconds if config.min_duration_seconds else 1.0,
                 )

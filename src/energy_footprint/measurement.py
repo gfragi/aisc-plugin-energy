@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 RAPL_ENERGY_FILES = "/sys/class/powercap/intel-rapl*/energy_uj"
+PROGRESS_INTERVAL_S = 0.5
 
 # CodeCarbon CPU backends -> how the reported energy was obtained
 CPU_MODE_LABELS = {
@@ -200,21 +201,35 @@ def measure_inference(
     for _ in range(warmup_runs):
         run_pass()
 
+    import psutil
+
     tracker = create_tracker(settings)
+    process = psutil.Process()
     latencies: list[float] = []
     passes = 0
     tracker.start()
     try:
+        cpu_before = process.cpu_times()
         started = time.perf_counter()
         elapsed = 0.0
+        last_report = -PROGRESS_INTERVAL_S
         while passes < repetitions or elapsed < min_duration_s:
             run_pass(latencies)
             passes += 1
             elapsed = time.perf_counter() - started
-            if on_pass is not None:
+            # Fast models do thousands of passes per second; report progress at a bounded rate
+            if on_pass is not None and elapsed - last_report >= PROGRESS_INTERVAL_S:
                 on_pass(passes, elapsed)
+                last_report = elapsed
+        cpu_after = process.cpu_times()
     finally:
         tracker.stop()
+    if on_pass is not None:
+        on_pass(passes, elapsed)
+
+    # Share of the machine's total CPU capacity used by this process (CodeCarbon reports 0 in process mode)
+    cpu_seconds = (cpu_after.user - cpu_before.user) + (cpu_after.system - cpu_before.system)
+    cpu_utilization_pct = cpu_seconds / (elapsed * (psutil.cpu_count() or 1)) * 100 if elapsed > 0 else 0.0
 
     data = tracker.final_emissions_data
     mode, gpu_tracked = detect_measurement_mode(
@@ -230,7 +245,7 @@ def measure_inference(
         ram_energy_kwh=float(data.ram_energy),
         gpu_energy_kwh=float(data.gpu_energy),
         emissions_kg=float(data.emissions),
-        cpu_utilization_pct=float(data.cpu_utilization_percent),
+        cpu_utilization_pct=cpu_utilization_pct,
         measurement_mode=mode,
         gpu_tracked=gpu_tracked,
         batch_latencies_s=latencies,
