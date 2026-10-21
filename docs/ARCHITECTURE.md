@@ -1,0 +1,300 @@
+# Architecture: Inference Energy & Carbon Footprint plugin
+
+This plugin (`energy-footprint`) for the AISC platform measures how much energy an ONNX model uses to
+make predictions on a test dataset, and how much CO2 that energy causes. It can also measure an INT8
+quantized copy of the model, so you can see whether quantization saves energy and what it costs in
+accuracy.
+
+It builds on the idea in the thesis prototype
+[energy-aware-logging-mechanism](https://github.com/neokol/energy-aware-logging-mechanism)
+(CodeCarbon around ONNX inference, FP32 vs INT8), repackaged as a standard AISC evaluation plugin.
+
+- [1. Where the plugin sits in AISC](#1-where-the-plugin-sits-in-aisc)
+- [2. Inputs](#2-inputs)
+- [3. The process, step by step](#3-the-process-step-by-step)
+- [4. Outputs](#4-outputs)
+- [5. Measured or estimated?](#5-measured-or-estimated)
+- [6. Carbon intensity](#6-carbon-intensity)
+- [7. Code map](#7-code-map)
+- [8. Limitations](#8-limitations)
+
+---
+
+## 1. Where the plugin sits in AISC
+
+The plugin is a plain Python package. AISC finds it in the plugin folder (`PLUGIN_PATH`) or the package
+registry. The **backend** imports it to show the plugin's form and charts. The **eval worker** runs the
+actual measurement in an isolated virtual environment inside the eval container.
+
+```mermaid
+flowchart LR
+    user([User in the webapp])
+    subgraph AISC["AISC platform"]
+        webapp[Webapp]
+        backend["Backend<br/>(lists plugins, builds forms,<br/>shows results)"]
+        storage[("Storage<br/>MinIO")]
+        subgraph eval["Eval container (Linux)"]
+            worker["Eval worker"]
+            runtime["plugin_runtime.py<br/>(isolated venv)"]
+            plugin["energy-footprint<br/>plugin"]
+        end
+    end
+    user --> webapp --> backend
+    backend -- "start evaluation" --> worker
+    storage -- "model.onnx + dataset" --> worker
+    worker --> runtime --> plugin
+    plugin -- "measures.json<br/>+ report files" --> worker
+    worker -- "results" --> backend
+    worker -- "report files" --> storage
+```
+
+**The plugin always runs in Linux**, inside the eval container, whatever the host OS is. That matters
+for whether energy can be *measured* or only *estimated* (see [section 5](#5-measured-or-estimated)).
+
+---
+
+## 2. Inputs
+
+The plugin needs three kinds of input. You attach them on different screens of the webapp.
+
+### 2.1 Evaluation inputs (files attached to each evaluation)
+
+| Name | Type | Format | Required | Notes |
+|---|---|---|---|---|
+| `model` | MODEL | `.onnx` | yes | Tabular model. It takes either **one 2-D tensor** with all feature columns, or **one input per column** (inputs matched to columns by name, with `-` and spaces read as `_`). |
+| `test-dataset` | DATASET | `.csv` or `.parquet` | yes | Feature columns, plus an optional target column. |
+
+### 2.2 Evaluation config (form shown for each evaluation)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `target_feature` | none | Ground-truth column. It is taken out of the model inputs, and when set, model quality is reported. Picked from a dropdown once the dataset has been parsed. |
+| `task_type` | `auto` | `classification` (accuracy) or `regression` (R²). `auto` guesses from the target values. |
+| `compare_int8` | `true` | Also measure a dynamically quantized INT8 copy of the model. |
+| `warmup_runs` | 3 | Passes that run *before* measuring starts, so caches and lazy setup don't skew the numbers. |
+| `repetitions` | 10 | Minimum number of measured passes over the dataset. |
+| `min_duration_seconds` | 5 | Minimum measurement time. Passes repeat until **both** this time and `repetitions` are reached, because very short runs give unreliable energy readings. |
+| `batch_size` | 0 | Rows per `session.run` call. 0 means the whole dataset in one batch. |
+| `tracking_mode` | `process` | `process` counts only the evaluation's share of the machine; `machine` counts the whole machine. |
+| `country_iso_code` | none | Overrides the project's country for this evaluation (3-letter code, e.g. `GRC`). |
+| `carbon_intensity_g_per_kwh` | none | Overrides the carbon intensity for this evaluation. |
+
+### 2.3 Project settings (set once per project, all optional)
+
+| Key | Kind | Used for |
+|---|---|---|
+| `energy_country_iso_code` | variable | Country used for the country-average carbon intensity. Default `LUX`. |
+| `energy_region` | variable | Region within the country. CodeCarbon only has regional data for the USA, Canada and the Nordic countries. |
+| `energy_carbon_intensity_g_per_kwh` | variable | Your grid's carbon intensity, e.g. looked up on [Electricity Maps](https://app.electricitymaps.com). |
+| `electricity_maps_zone` | variable | Electricity Maps zone for live data, e.g. `LU`, `GR`, `DE`. |
+| `electricity_maps_api_token` | **secret** | Turns on live carbon intensity. Only works if the sandbox has internet access. |
+| `energy_pue` | variable | Data-centre PUE (Power Usage Effectiveness: total facility power divided by IT power). Default 1.0. |
+| `energy_cpu_power_watts` | variable | Your CPU's real power draw in watts. Used only when no hardware meter can be read, to improve the estimate. |
+
+---
+
+## 3. The process, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as plugin_runtime
+    participant P as InferenceEnergyPlugin
+    participant CI as carbon_intensity
+    participant M as measurement
+    participant CC as CodeCarbon
+    participant ORT as onnxruntime
+
+    R->>P: set_input_content(model, dataset)
+    R->>P: evaluate(config)
+    P->>P: validate config, split features / target
+    P->>CI: resolve_intensity(user value, token, zone)
+    CI-->>P: source + value (or country average)
+    opt compare_int8
+        P->>ORT: quantize_dynamic(model) gives INT8 copy
+    end
+    loop for each variant (fp32, int8)
+        P->>ORT: create session, build_feeds(dataset)
+        P->>M: measure_inference(...)
+        M->>ORT: warm-up passes (not measured)
+        M->>CC: tracker.start()
+        loop until repetitions AND min duration reached
+            M->>ORT: run every batch, time each one
+            M-->>R: progress (at most every 0.5 s)
+        end
+        M->>CC: tracker.stop()
+        CC-->>M: energy (CPU, RAM, GPU), emissions, hardware info
+        M-->>P: MeasurementResult (+ measurement mode)
+        opt target set
+            P->>ORT: predict once, compute accuracy or R²
+        end
+    end
+    P-->>R: upload energy_summary.csv, energy_report.json
+    R->>P: export_metrics(output)
+    P-->>R: list of Measures, saved as measures.json
+```
+
+In words:
+
+1. **Load inputs.** The model bytes are kept, so an INT8 copy can be made from them. The dataset is
+   read as CSV or Parquet.
+2. **Prepare the data.** The target column (if set) is removed from the features. Columns are mapped onto
+   the model's ONNX inputs and cast to the right types.
+3. **Choose the carbon intensity** that turns kWh into CO2 ([section 6](#6-carbon-intensity)).
+4. **Build the variants.** `fp32` is the model as uploaded. `int8` is a dynamically quantized copy
+   (skipped, with a log message, if quantization fails).
+5. **Measure each variant.**
+   - Warm-up passes run first and are not measured.
+   - A CodeCarbon tracker is started.
+   - Passes over the dataset repeat until both the minimum number of passes and the minimum time are
+     reached. Each batch is timed for the latency figures.
+   - The tracker is stopped. The plugin records CodeCarbon's energy figures and how they were
+     obtained ([section 5](#5-measured-or-estimated)), and measures CPU utilization from the
+     process's CPU time.
+6. **Score quality.** If a target is set, the model predicts once and accuracy or R² is calculated.
+   This happens *outside* the measured part.
+7. **Upload the report files** and **export the metrics**.
+
+---
+
+## 4. Outputs
+
+### 4.1 Metrics (shown on the results page)
+
+Each variant gets one value per metric. Per-1,000-inference values are the fair way to compare
+variants, because they may complete different numbers of passes in the same time.
+
+| Metric | Unit | Better | How it's calculated |
+|---|---|---|---|
+| Energy Consumed | kWh | lower | CodeCarbon total energy over all measured passes (× PUE) |
+| **Energy per 1k Inferences** | Wh | lower | energy ÷ (passes × rows) × 1,000 |
+| CPU / RAM / GPU Energy | kWh | lower | CodeCarbon breakdown (GPU only if a GPU was tracked) |
+| CO2 Emissions | kg CO2eq | lower | energy × carbon intensity |
+| **Emissions per 1k Inferences** | g CO2eq | lower | emissions ÷ inferences × 1,000 |
+| Mean / P95 Latency | ms | lower | time per batch |
+| Throughput | rows/s | higher | inferences ÷ total inference time |
+| Average Power | W | lower | energy ÷ duration |
+| CPU Utilization | % | — | process CPU time ÷ (duration × CPU count) |
+| Carbon Intensity | g CO2eq/kWh | — | the intensity actually used |
+| Model Quality | — | higher | Accuracy or R² (only when a target is set) |
+| Energy Savings vs FP32 | % | higher | (FP32 − INT8) energy per 1k ÷ FP32 (INT8 only) |
+| Quality Delta vs FP32 | — | higher | INT8 quality − FP32 quality (INT8 only) |
+
+### 4.2 Dimensions (attached to every metric value)
+
+| Dimension | Values | Meaning |
+|---|---|---|
+| `variant` | `fp32`, `int8` | Which model copy the value belongs to |
+| `measurement_mode` | `measured-rapl`, `measured-powermetrics`, `measured-windows-emi`, `measured-power-gadget`, `estimated-tdp`, `estimated-user-power` | How the energy was obtained ([section 5](#5-measured-or-estimated)) |
+| `intensity_source` | `user`, `electricity-maps-live`, `country-average` | Where the carbon intensity came from ([section 6](#6-carbon-intensity)) |
+
+### 4.3 Charts
+
+- Bar charts with FP32 and INT8 side by side:
+  - energy per 1,000 inferences;
+  - emissions per 1,000 inferences;
+  - latency;
+  - throughput;
+  - model quality (if a target is set);
+  - INT8 energy savings (if INT8 is enabled).
+- A table with all metrics.
+
+### 4.4 Report files (saved to storage with the evaluation)
+
+| File | Contents |
+|---|---|
+| `energy_summary.csv` | One row per variant with every summary figure. Easy to open in a spreadsheet. |
+| `energy_report.json` | Everything in the CSV, plus every batch latency and the hardware/environment details (OS, CPU model, RAM, country, PUE, CodeCarbon version). Useful for audit and reproducibility. |
+
+---
+
+## 5. Measured or estimated?
+
+CodeCarbon reads real energy counters when it can, and otherwise estimates energy from CPU load and the
+CPU's rated power (TDP: the power the chip is designed to draw under load). Because the plugin runs
+inside a Linux container, the host OS decides which happens:
+
+```mermaid
+flowchart TD
+    start([Tracker starts]) --> rapl{"RAPL counters readable?<br/>/sys/class/powercap"}
+    rapl -- yes --> measured["measured-rapl"]
+    rapl -- no --> forced{"energy_cpu_power_watts<br/>project setting?"}
+    forced -- yes --> user["estimated-user-power<br/>CPU load × your wattage"]
+    forced -- no --> tdp["estimated-tdp<br/>CPU load × rated TDP"]
+    start --> gpu{"NVIDIA GPU visible?"}
+    gpu -- yes --> nvml["GPU energy measured (NVML)"]
+```
+
+| Host | What the container sees | Result |
+|---|---|---|
+| Linux, with `/sys/class/powercap` mounted into the eval container | Intel/AMD RAPL counters | `measured-rapl` |
+| Linux, with the NVIDIA container toolkit and `gpus: all` | NVML | GPU energy measured |
+| macOS / Windows (Docker Desktop) | A Linux VM with no hardware counters | `estimated-tdp` (or `estimated-user-power`) |
+
+Two notes:
+- A configured CPU wattage is **ignored when RAPL is readable**, because forcing a wattage would
+  turn off the real counter in CodeCarbon.
+- Estimates still give meaningful **comparisons between variants**, since both variants are estimated
+  the same way. The absolute kWh figures are less certain.
+
+---
+
+## 6. Carbon intensity
+
+Emissions = energy × carbon intensity (gCO2eq per kWh of electricity). The plugin uses the first source
+available, in this order:
+
+```mermaid
+flowchart TD
+    a{"Intensity set in the evaluation form<br/>or the project settings?"}
+    a -- yes --> user["user<br/>your value"]
+    a -- no --> b{"Electricity Maps token<br/>and zone configured?"}
+    b -- yes --> c{"Live lookup succeeds?<br/>(5 s timeout)"}
+    c -- yes --> live["electricity-maps-live"]
+    c -- "no / offline" --> avg
+    b -- no --> avg["country-average<br/>CodeCarbon's yearly average<br/>for the country (works offline)"]
+```
+
+- To use a precise value without internet access, look up your region on
+  [Electricity Maps](https://app.electricitymaps.com) (or ENTSO-E / EEA for the EU) and enter it as
+  the project's carbon intensity.
+- The live lookup is done by the plugin itself, not by CodeCarbon, so `intensity_source` always
+  shows the source that was actually used.
+
+---
+
+## 7. Code map
+
+```
+src/energy_footprint/
+├── __init__.py              exports InferenceEnergyPlugin
+├── plugin.py                the plugin: inputs, settings, form logic, evaluate, metrics, charts
+├── config_form.py           Pydantic config model behind the evaluation form
+├── data_input_provider.py   CSV / Parquet → pandas DataFrame
+├── model_input_provider.py  keeps ONNX bytes; creates sessions and the INT8 copy
+├── onnx_feeds.py            DataFrame → ONNX inputs; batching
+├── measurement.py           warm-up, measured loop, CodeCarbon tracker, measurement-mode detection
+├── carbon_intensity.py      carbon intensity resolution, Electricity Maps lookup
+└── quality.py               accuracy / R², task detection
+scripts/
+├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
+└── run_local.py             runs the plugin like the eval worker and prints a results table
+tests/                       pytest suite (uses the sample-data generator)
+```
+
+**Import rule:** the backend imports the plugin only to list it and build its forms, and it doesn't
+install the plugin's dependencies. So numpy, pandas, onnxruntime, CodeCarbon and requests are imported
+**inside functions**, never at module level.
+
+---
+
+## 8. Limitations
+
+- **Tabular ONNX models only.** Image or text models (4-D tensors, tokenizers) are not supported yet.
+- **CPU-focused.** The plugin uses the CPU build of onnxruntime. GPU energy is only counted if
+  CodeCarbon sees an NVIDIA GPU, and inference itself still runs on the CPU.
+- **Estimates on Docker Desktop.** See [section 5](#5-measured-or-estimated).
+- **Process tracking is approximate.** `process` mode splits machine power by the process's CPU
+  share. Background load on the host still affects the results.
+- **Dynamic INT8 is not always faster.** For small models the per-call activation quantization can
+  cost more than it saves (seen on Apple Silicon: INT8 used about 2× the energy of FP32).
