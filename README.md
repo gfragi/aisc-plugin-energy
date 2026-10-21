@@ -1,1 +1,121 @@
 # aisc-plugin-energy
+
+**Inference Energy & Carbon Footprint**: an [AISC](https://github.com/lux-ai-factory) evaluation plugin
+that measures how much energy an ONNX model uses to make predictions, and how much CO2 that energy causes.
+
+You give it a model and a test dataset. It runs the model over the dataset repeatedly while
+[CodeCarbon](https://codecarbon.io) tracks energy, then reports:
+
+- energy and CO2 emissions, total and per 1,000 inferences
+- latency, throughput, power draw and CPU utilization
+- model quality (accuracy or R²), if you name the target column
+- an **FP32 vs INT8** comparison: whether quantizing the model saves energy, and what it costs in quality
+
+Every result says whether the energy was **measured** by hardware counters or **estimated**, and where the
+**carbon intensity** came from. You can always tell how much to trust a number.
+
+Based on the thesis prototype
+[energy-aware-logging-mechanism](https://github.com/neokol/energy-aware-logging-mechanism).
+For how it works inside, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+
+## Quick start (no AISC needed)
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync --dev
+uv run python scripts/make_sample_data.py          # sample models + CSVs in datasets/
+uv run python scripts/run_local.py datasets/classification_mlp.onnx datasets/classification_test.csv \
+    --target target --country GRC
+```
+
+`run_local.py` runs the plugin the same way the AISC eval worker does and prints a results table. The
+report files and `measures.json` are written to `output/`. Options:
+
+| Option | Meaning |
+|---|---|
+| `--target COLUMN` | Ground-truth column; turns on the quality metric |
+| `--no-int8` | Skip the INT8 comparison |
+| `--country GRC` | Country (ISO 3-letter code) for the country-average carbon intensity |
+| `--intensity 250` | Use your own carbon intensity in gCO2eq/kWh |
+| `--seconds 10` | Minimum measurement time per variant (default 5) |
+| `--out DIR` | Output folder (default `output/`) |
+
+You can use your own model and data. The model must be a tabular ONNX model that takes either one 2-D
+input with all feature columns, or one input per column (matched to columns by name).
+
+## Using it in AISC
+
+The platform loads plugins from its plugin folder (`PLUGIN_PATH`, `./def_plugins/` by default), which is
+mounted into the containers at `/app/plugins`.
+
+**Option A: clone it into the plugin folder**
+
+```bash
+cd <aisc>/def_plugins
+git clone https://github.com/gfragi/aisc-plugin-energy.git
+```
+
+**Option B: keep it elsewhere and bind-mount it** (handy while developing). Add this to your local compose
+override, e.g. `docker-compose.local.yml` in the AISC repo:
+
+```yaml
+services:
+  aisc-backend:
+    volumes:
+      - /path/to/aisc-plugin-energy:/app/plugins/aisc-plugin-energy
+  aisc-eval-worker:
+    volumes:
+      - /path/to/aisc-plugin-energy:/app/plugins/aisc-plugin-energy
+```
+
+Don't use a symlink: Docker doesn't follow links that point outside the mounted folder.
+
+Then start AISC and, in the webapp:
+
+1. Enable **Inference Energy & Carbon Footprint** (package `energy-footprint`) on a project.
+2. Optionally, open the project settings and set your country or carbon intensity (see below).
+3. Create an evaluation and attach the **ONNX model** and the **test dataset**. In the config form,
+   load the config from the dataset; this fills the target-column dropdown.
+4. Run it. Results show as bar charts (FP32 vs INT8) and a table. The report files
+   `energy_summary.csv` and `energy_report.json` are attached to the evaluation.
+
+## Getting accurate carbon numbers
+
+Emissions = energy × the carbon intensity of your electricity. The plugin uses the first source available:
+
+1. **Your value** (`intensity_source = user`). Look up your region on
+   [Electricity Maps](https://app.electricitymaps.com) (or ENTSO-E / EEA for the EU) and set the project
+   setting `energy_carbon_intensity_g_per_kwh`, or the field in the evaluation form.
+2. **Live data** (`electricity-maps-live`). Set the secret `electricity_maps_api_token` and the variable
+   `electricity_maps_zone` (e.g. `LU`, `GR`, `DE`). This needs internet access from the sandbox; if the
+   lookup fails, the plugin falls back to option 3.
+3. **Country average** (`country-average`). CodeCarbon's yearly average for `energy_country_iso_code`
+   (default `LUX`). Works offline.
+
+Other project settings: `energy_region`, `energy_pue` (data-centre overhead, default 1.0) and
+`energy_cpu_power_watts` (see below). All are optional.
+
+## Measured vs estimated energy
+
+The plugin runs inside AISC's Linux eval container, so what it can measure depends on the host:
+
+| Host | Result (`measurement_mode`) | To improve it |
+|---|---|---|
+| Linux | `measured-rapl` if the CPU's RAPL counters are visible | Mount `/sys/class/powercap:/sys/class/powercap:ro` into `aisc-eval-worker` |
+| Linux + NVIDIA GPU | GPU energy measured too | NVIDIA container toolkit and `gpus: all` |
+| macOS / Windows (Docker Desktop) | `estimated-tdp`: CPU load × rated CPU power | Set `energy_cpu_power_watts` to your chip's real wattage (gives `estimated-user-power`) |
+
+Estimates still compare variants fairly, because both are estimated the same way. Treat the absolute kWh
+figures as approximate.
+
+## Development
+
+```bash
+uv sync --dev
+uv run pytest            # tests generate their own sample models
+uv run ruff check . && uv run ruff format --check .
+```
+
+Keep heavy imports (numpy, pandas, onnxruntime, codecarbon, requests) **inside functions**. The AISC
+backend imports the plugin to build its forms without installing these dependencies.
