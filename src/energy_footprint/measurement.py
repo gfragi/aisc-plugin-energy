@@ -125,6 +125,9 @@ def rapl_readable() -> bool:
 def create_tracker(settings: TrackerSettings) -> "OfflineEmissionsTracker":
     from codecarbon import OfflineEmissionsTracker
 
+    # CodeCarbon logs "offline tracker init" and a multiple-runs notice before it applies log_level
+    logging.getLogger("codecarbon").setLevel(logging.ERROR)
+
     kwargs: dict[str, Any] = {
         "project_name": "aisc-energy-footprint",
         "country_iso_code": settings.country_iso_code,

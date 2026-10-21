@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --dev --locked
+
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Run tests
+        run: uv run pytest tests/ -v
+
+      # The AISC backend imports plugins to list them without installing their dependencies
+      - name: Import with only the plugin interface installed
+        working-directory: src
+        run: |
+          uv run --isolated --no-project --python 3.12 --with aisc-plugin-interface python -c "
+          import sys
+          from energy_footprint import InferenceEnergyPlugin
+          plugin = InferenceEnergyPlugin()
+          assert plugin.get_metrics() and plugin.get_config_form_schema()
+          heavy = {'numpy', 'pandas', 'onnxruntime', 'codecarbon', 'sklearn', 'requests'} & set(sys.modules)
+          assert not heavy, f'imported at module level: {heavy}'
+          print('ok:', plugin.display_name)
+          "

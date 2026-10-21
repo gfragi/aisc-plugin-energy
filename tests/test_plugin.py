@@ -1,4 +1,5 @@
 import io
+import logging
 
 import numpy as np
 import pandas as pd
@@ -104,6 +105,17 @@ def test_artifacts_uploaded(plugin, classification_sample):
     plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False})
     assert set(uploaded) == {"energy_summary.csv", "energy_report.json"}
     assert b"energy_wh_per_1k" in uploaded["energy_summary.csv"]
+
+
+def test_third_party_notices_are_quiet(plugin, classification_sample, caplog):
+    caplog.set_level(logging.INFO)
+    load(plugin, classification_sample)
+    plugin.evaluate({**FAST_CONFIG, "target_feature": "target"})
+
+    sources = {r.name for r in caplog.records} | {r.pathname for r in caplog.records}
+    assert not any("onnxruntime" in s or s.startswith("codecarbon") for s in sources)
+    # The plugin's own progress logs are kept
+    assert any("kWh over" in r.getMessage() for r in caplog.records)
 
 
 def test_visualizations_reference_known_metrics(plugin):
