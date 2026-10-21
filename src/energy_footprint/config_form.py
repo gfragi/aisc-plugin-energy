@@ -52,6 +52,14 @@ class ConfigForm(BaseModel):
         description="Passes are repeated until this time is reached; very short runs give unreliable readings.",
     )
     batch_size: int = Field(default=0, ge=0, title="Batch Size", description="0 runs the whole dataset as one batch.")
+    contention_threshold_pct: float = Field(
+        default=10.0,
+        ge=0,
+        le=100,
+        title="Contention Threshold (%)",
+        description="Results are flagged when other work uses more than this share of the machine's CPU. "
+        "Raise it on desktops, where idle background load is often 10-25%.",
+    )
     tracking_mode: TrackingMode = Field(
         default=TrackingMode.PROCESS,
         title="Tracking Mode",

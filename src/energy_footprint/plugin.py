@@ -54,7 +54,12 @@ METRICS: dict[str, tuple[str, MetricDirection, str]] = {
     "P95 Latency": ("ms", MetricDirection.LOWER_IS_BETTER, "95th percentile latency per batch"),
     "Throughput": ("rows/s", MetricDirection.HIGHER_IS_BETTER, "Predicted rows per second of inference time"),
     "Average Power": ("W", MetricDirection.LOWER_IS_BETTER, "Mean power draw during measurement"),
-    "CPU Utilization": ("%", MetricDirection.NEUTRAL, "Mean CPU utilization during measurement"),
+    "CPU Utilization": ("%", MetricDirection.NEUTRAL, "Share of the machine's CPU capacity used by the inference"),
+    "Background CPU Load": (
+        "%",
+        MetricDirection.LOWER_IS_BETTER,
+        "Share of the machine's CPU capacity used by other work during measurement",
+    ),
     "Carbon Intensity": ("g CO2eq/kWh", MetricDirection.NEUTRAL, "Grid carbon intensity used for emissions"),
     "Model Quality": ("", MetricDirection.HIGHER_IS_BETTER, "Accuracy (classification) or R² (regression)"),
     "Energy Savings vs FP32": ("%", MetricDirection.HIGHER_IS_BETTER, "Energy per inference saved by INT8"),
@@ -136,6 +141,13 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         (macOS, Windows) no counters are visible and energy is `estimated-tdp` from CPU load
         and the CPU's rated power. Set the project's CPU power setting to your chip's
         wattage for a better estimate. Comparisons between variants stay meaningful either way.
+
+        **Run it on its own for clean numbers.** Plugins in the same evaluation run in parallel
+        on the same machine, so their CPU load skews energy and latency. The plugin measures this
+        as *Background CPU Load*, and marks results with `contention = true` when other work used
+        more than the *Contention Threshold* (default 10%) of the
+        machine's CPU. For full model metrics (precision, recall, F1, …),
+        add the Classification or Regression Performance plugin in a **separate** evaluation.
 
         **Carbon intensity** (`intensity_source` dimension), first available wins:
         1. `user`: the value in this form, or the project's carbon intensity setting.
@@ -244,6 +256,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                 warmup_runs=config.warmup_runs,
                 repetitions=config.repetitions,
                 min_duration_s=config.min_duration_seconds,
+                contention_threshold_pct=config.contention_threshold_pct,
                 on_pass=on_pass,
             )
             self.logger.info(
@@ -253,6 +266,15 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                 measurement.inferences,
                 measurement.measurement_mode,
             )
+            if measurement.contention:
+                self.logger.warning(
+                    "%s: other work used %.0f%% of the machine's CPU during measurement (threshold %.0f%%), "
+                    "so energy and latency are skewed. Other plugins in the same evaluation run in parallel; for clean numbers run "
+                    "this plugin in its own evaluation.",
+                    variant,
+                    measurement.background_cpu_pct,
+                    measurement.contention_threshold_pct,
+                )
 
             quality = None
             if y_true is not None:
@@ -323,6 +345,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                         "variant": variant,
                         "measurement_mode": m.measurement_mode,
                         "intensity_source": evaluation_output.intensity.source.value,
+                        "contention": m.contention,
                     },
                 )
             )
@@ -342,6 +365,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             add("Throughput", m.throughput, m.variant, m)
             add("Average Power", m.average_power_w, m.variant, m)
             add("CPU Utilization", m.cpu_utilization_pct, m.variant, m)
+            add("Background CPU Load", m.background_cpu_pct, m.variant, m)
             add("Carbon Intensity", m.carbon_intensity_g_per_kwh, m.variant, m)
             if v.quality is not None:
                 add("Model Quality", v.quality.score, m.variant, m, description=v.quality.metric)

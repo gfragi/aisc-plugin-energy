@@ -39,6 +39,7 @@ report files and `measures.json` are written to `output/`. Options:
 | `--country GRC` | Country (ISO 3-letter code) for the country-average carbon intensity |
 | `--intensity 250` | Use your own carbon intensity in gCO2eq/kWh |
 | `--seconds 10` | Minimum measurement time per variant (default 5) |
+| `--contention-threshold 30` | Background CPU % above which results are flagged (default 10) |
 | `--out DIR` | Output folder (default `output/`) |
 
 You can use your own model and data. The model must be a tabular ONNX model that takes either one 2-D
@@ -79,6 +80,22 @@ Then start AISC and, in the webapp:
    load the config from the dataset; this fills the target-column dropdown.
 4. Run it. Results show as bar charts (FP32 vs INT8) and a table. The report files
    `energy_summary.csv` and `energy_report.json` are attached to the evaluation.
+
+## Combining with other plugins
+
+The plugin reports one quality number (accuracy or R²). That's enough to judge the INT8 trade-off,
+because only this plugin sees the INT8 copy. For the **full model metrics** (precision, recall, F1, MCC,
+calibration, …), also run the **Classification / Regression Performance** plugin on the same model and
+dataset.
+
+Run it in a **separate evaluation**. Plugins in one evaluation run in parallel on the same machine, and
+their CPU load skews energy and latency. The plugin measures this as **Background CPU Load** and marks
+every result with `contention = true` when other work used more than the *Contention Threshold*
+(default 10%) of the machine's CPU. A warning is also logged.
+
+Inside AISC the plugin only sees the eval container's VM, so background load is normally low. When you
+run `scripts/run_local.py` natively on a desktop, idle desktop apps often use 10-25% of the CPU. In that
+case raise the threshold (`--contention-threshold 30`), or close busy apps.
 
 ## Getting accurate carbon numbers
 

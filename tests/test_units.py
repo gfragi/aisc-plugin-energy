@@ -4,6 +4,7 @@ import pytest
 
 from energy_footprint.carbon_intensity import IntensitySource, resolve_intensity
 from energy_footprint.config_form import ConfigForm, TaskType
+from energy_footprint.measurement import background_cpu_pct
 from energy_footprint.onnx_feeds import batch_slices
 from energy_footprint.quality import compute_quality, infer_task
 
@@ -31,6 +32,15 @@ def test_intensity_falls_back_when_offline(monkeypatch):
     monkeypatch.setattr("energy_footprint.carbon_intensity.fetch_live_intensity", lambda token, zone: None)
     resolved = resolve_intensity(None, "tok", "LU")
     assert resolved.source == IntensitySource.COUNTRY_AVERAGE and resolved.forced_g_per_kwh is None
+
+
+def test_background_cpu_pct():
+    # 4 cores for 10 s = 40 CPU-seconds of capacity; this process used 10 (25%), the machine 30 (75%)
+    process_pct, background_pct = background_cpu_pct(10, 30, 40, elapsed_s=10, cpu_count=4)
+    assert process_pct == pytest.approx(25.0)
+    assert background_pct == pytest.approx(50.0)
+    # Sampling jitter can put the process slightly above the machine; never report negative load
+    assert background_cpu_pct(10, 9, 40, elapsed_s=10, cpu_count=4)[1] == 0.0
 
 
 def test_batch_slices():

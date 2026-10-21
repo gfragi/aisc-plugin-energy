@@ -75,6 +75,7 @@ The plugin needs three kinds of input. You attach them on different screens of t
 | `repetitions` | 10 | Minimum number of measured passes over the dataset. |
 | `min_duration_seconds` | 5 | Minimum measurement time. Passes repeat until **both** this time and `repetitions` are reached, because very short runs give unreliable energy readings. |
 | `batch_size` | 0 | Rows per `session.run` call. 0 means the whole dataset in one batch. |
+| `contention_threshold_pct` | 10 | Results are marked `contention = true` when other work uses more than this % of the machine's CPU. |
 | `tracking_mode` | `process` | `process` counts only the evaluation's share of the machine; `machine` counts the whole machine. |
 | `country_iso_code` | none | Overrides the project's country for this evaluation (3-letter code, e.g. `GRC`). |
 | `carbon_intensity_g_per_kwh` | none | Overrides the carbon intensity for this evaluation. |
@@ -151,6 +152,9 @@ In words:
    - The tracker is stopped. The plugin records CodeCarbon's energy figures and how they were
      obtained ([section 5](#5-measured-or-estimated)), and measures CPU utilization from the
      process's CPU time.
+   - It also measures the **whole machine's** CPU use over the same window. The difference is load
+     from other work. If it is above the contention threshold, the results are marked
+     `contention = true` and a warning is logged ([section 4.5](#45-running-next-to-other-plugins)).
 6. **Score quality.** If a target is set, the model predicts once and accuracy or R² is calculated.
    This happens *outside* the measured part.
 7. **Upload the report files** and **export the metrics**.
@@ -175,6 +179,7 @@ variants, because they may complete different numbers of passes in the same time
 | Throughput | rows/s | higher | inferences ÷ total inference time |
 | Average Power | W | lower | energy ÷ duration |
 | CPU Utilization | % | — | process CPU time ÷ (duration × CPU count) |
+| Background CPU Load | % | lower | machine CPU use − this process's CPU use, over the measurement window |
 | Carbon Intensity | g CO2eq/kWh | — | the intensity actually used |
 | Model Quality | — | higher | Accuracy or R² (only when a target is set) |
 | Energy Savings vs FP32 | % | higher | (FP32 − INT8) energy per 1k ÷ FP32 (INT8 only) |
@@ -187,6 +192,7 @@ variants, because they may complete different numbers of passes in the same time
 | `variant` | `fp32`, `int8` | Which model copy the value belongs to |
 | `measurement_mode` | `measured-rapl`, `measured-powermetrics`, `measured-windows-emi`, `measured-power-gadget`, `estimated-tdp`, `estimated-user-power` | How the energy was obtained ([section 5](#5-measured-or-estimated)) |
 | `intensity_source` | `user`, `electricity-maps-live`, `country-average` | Where the carbon intensity came from ([section 6](#6-carbon-intensity)) |
+| `contention` | `true`, `false` | Whether other work competed for the CPU during measurement ([section 4.5](#45-running-next-to-other-plugins)) |
 
 ### 4.3 Charts
 
@@ -205,6 +211,40 @@ variants, because they may complete different numbers of passes in the same time
 |---|---|
 | `energy_summary.csv` | One row per variant with every summary figure. Easy to open in a spreadsheet. |
 | `energy_report.json` | Everything in the CSV, plus every batch latency and the hardware/environment details (OS, CPU model, RAM, country, PUE, CodeCarbon version). Useful for audit and reproducibility. |
+
+### 4.5 Running next to other plugins
+
+An AISC evaluation can contain several plugins. Each gets its own inputs and runs in its own process.
+**Plugins cannot read each other's results.**
+
+- **Full model metrics.** Pair this plugin with the Classification / Regression Performance plugin on
+  the same model and dataset to get precision, recall, F1, calibration and so on. This plugin keeps
+  only one quality number, because it is the only one that sees the INT8 copy and so the only one that
+  can report the INT8 quality trade-off.
+- **Run it in a separate evaluation.** The eval worker starts the plugins of one evaluation as a
+  parallel group (Celery's default concurrency is one slot per CPU core), so they compete for the CPU:
+
+```mermaid
+flowchart LR
+    subgraph eval["One evaluation"]
+        direction TB
+        e["energy-footprint<br/>measuring"]
+        p["performance plugin<br/>computing metrics"]
+    end
+    cpu[("Same CPU")]
+    e --> cpu
+    p --> cpu
+    cpu -. "extra load<br/>skews energy + latency" .-> e
+```
+
+To make this visible, the plugin compares the whole machine's CPU use with its own over the
+measurement window. The difference is reported as **Background CPU Load**. Above the contention
+threshold (default 10%), every result is marked `contention = true` and a warning is logged.
+
+| Where it runs | What "machine" means | Typical idle background |
+|---|---|---|
+| Inside AISC (eval container) | The container's Linux host or VM. On Docker Desktop this excludes macOS/Windows apps. | Low |
+| `scripts/run_local.py` on a desktop | The whole desktop, including the browser, window server and so on | Often 10-25%: raise the threshold |
 
 ---
 
@@ -294,6 +334,8 @@ install the plugin's dependencies. So numpy, pandas, onnxruntime, CodeCarbon and
 - **CPU-focused.** The plugin uses the CPU build of onnxruntime. GPU energy is only counted if
   CodeCarbon sees an NVIDIA GPU, and inference itself still runs on the CPU.
 - **Estimates on Docker Desktop.** See [section 5](#5-measured-or-estimated).
+- **Contention is detected, not prevented.** The plugin can't stop other work from running at the same
+  time; it only flags it ([section 4.5](#45-running-next-to-other-plugins)).
 - **Process tracking is approximate.** `process` mode splits machine power by the process's CPU
   share. Background load on the host still affects the results.
 - **Dynamic INT8 is not always faster.** For small models the per-call activation quantization can

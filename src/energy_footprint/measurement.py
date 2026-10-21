@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 RAPL_ENERGY_FILES = "/sys/class/powercap/intel-rapl*/energy_uj"
 PROGRESS_INTERVAL_S = 0.5
+# Default: other work using more than this share of the machine's CPU capacity skews energy and latency
+CONTENTION_THRESHOLD_PCT = 10.0
 
 # CodeCarbon CPU backends -> how the reported energy was obtained
 CPU_MODE_LABELS = {
@@ -54,8 +56,15 @@ class MeasurementResult:
     cpu_utilization_pct: float
     measurement_mode: str
     gpu_tracked: bool
+    background_cpu_pct: float = 0.0
+    contention_threshold_pct: float = CONTENTION_THRESHOLD_PCT
     batch_latencies_s: list[float] = field(default_factory=list, repr=False)
     hardware: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def contention(self) -> bool:
+        """Whether other work competed for the CPU during measurement (e.g. other plugins in the evaluation)."""
+        return self.background_cpu_pct > self.contention_threshold_pct
 
     @property
     def inferences(self) -> int:
@@ -106,8 +115,33 @@ class MeasurementResult:
             mean_latency_ms=self.mean_latency_ms,
             p95_latency_ms=self.p95_latency_ms,
             throughput=self.throughput,
+            contention=self.contention,
         )
         return data
+
+
+def background_cpu_pct(
+    process_cpu_seconds: float,
+    machine_busy_seconds: float,
+    machine_total_seconds: float,
+    elapsed_s: float,
+    cpu_count: int,
+) -> tuple[float, float]:
+    """This process's and other work's share of the machine's CPU capacity (in %) over a time window.
+
+    `machine_*_seconds` are deltas of system-wide CPU times summed over all cores, so
+    busy / total is the machine's utilization regardless of core count.
+    """
+    process_pct = process_cpu_seconds / (elapsed_s * cpu_count) * 100 if elapsed_s > 0 and cpu_count else 0.0
+    machine_pct = machine_busy_seconds / machine_total_seconds * 100 if machine_total_seconds > 0 else 0.0
+    return process_pct, max(machine_pct - process_pct, 0.0)
+
+
+def _machine_cpu_seconds(times: Any) -> tuple[float, float]:
+    """(busy, total) seconds from psutil.cpu_times(); waiting on I/O counts as idle."""
+    total = sum(times)
+    idle = times.idle + getattr(times, "iowait", 0.0)
+    return total - idle, total
 
 
 def rapl_readable() -> bool:
@@ -183,6 +217,7 @@ def measure_inference(
     warmup_runs: int = 3,
     repetitions: int = 10,
     min_duration_s: float = 5.0,
+    contention_threshold_pct: float = CONTENTION_THRESHOLD_PCT,
     on_pass: Callable[[int, float], None] | None = None,
 ) -> MeasurementResult:
     """Run repeated inference passes over the dataset while CodeCarbon tracks energy.
@@ -213,6 +248,7 @@ def measure_inference(
     tracker.start()
     try:
         cpu_before = process.cpu_times()
+        machine_before = _machine_cpu_seconds(psutil.cpu_times())
         started = time.perf_counter()
         elapsed = 0.0
         last_report = -PROGRESS_INTERVAL_S
@@ -225,14 +261,21 @@ def measure_inference(
                 on_pass(passes, elapsed)
                 last_report = elapsed
         cpu_after = process.cpu_times()
+        machine_after = _machine_cpu_seconds(psutil.cpu_times())
     finally:
         tracker.stop()
     if on_pass is not None:
         on_pass(passes, elapsed)
 
-    # Share of the machine's total CPU capacity used by this process (CodeCarbon reports 0 in process mode)
-    cpu_seconds = (cpu_after.user - cpu_before.user) + (cpu_after.system - cpu_before.system)
-    cpu_utilization_pct = cpu_seconds / (elapsed * (psutil.cpu_count() or 1)) * 100 if elapsed > 0 else 0.0
+    # CodeCarbon reports 0 utilization in process mode, so measure it here, together with
+    # the load from other work (e.g. other plugins running in parallel in the same evaluation)
+    cpu_utilization_pct, background_pct = background_cpu_pct(
+        process_cpu_seconds=(cpu_after.user - cpu_before.user) + (cpu_after.system - cpu_before.system),
+        machine_busy_seconds=machine_after[0] - machine_before[0],
+        machine_total_seconds=machine_after[1] - machine_before[1],
+        elapsed_s=elapsed,
+        cpu_count=psutil.cpu_count() or 1,
+    )
 
     data = tracker.final_emissions_data
     mode, gpu_tracked = detect_measurement_mode(
@@ -251,6 +294,8 @@ def measure_inference(
         cpu_utilization_pct=cpu_utilization_pct,
         measurement_mode=mode,
         gpu_tracked=gpu_tracked,
+        background_cpu_pct=background_pct,
+        contention_threshold_pct=contention_threshold_pct,
         batch_latencies_s=latencies,
         hardware={
             "os": data.os,

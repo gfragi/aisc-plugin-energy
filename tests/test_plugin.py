@@ -1,5 +1,8 @@
 import io
 import logging
+import multiprocessing
+import os
+import time
 
 import numpy as np
 import pandas as pd
@@ -116,6 +119,46 @@ def test_third_party_notices_are_quiet(plugin, classification_sample, caplog):
     assert not any("onnxruntime" in s or s.startswith("codecarbon") for s in sources)
     # The plugin's own progress logs are kept
     assert any("kWh over" in r.getMessage() for r in caplog.records)
+
+
+def _burn_cpu(seconds: float) -> None:
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        pass
+
+
+def test_contention_flagged_under_background_load(plugin, classification_sample):
+    load(plugin, classification_sample)
+    # Simulate other plugins running in parallel: busy processes on a quarter of the cores (at least 2)
+    burners = [
+        multiprocessing.Process(target=_burn_cpu, args=(5.0,)) for _ in range(max(2, (os.cpu_count() or 4) // 4))
+    ]
+    for p in burners:
+        p.start()
+    try:
+        output = plugin.evaluate(
+            {**FAST_CONFIG, "target_feature": "target", "compare_int8": False, "min_duration_seconds": 1.0}
+        )
+    finally:
+        for p in burners:
+            p.terminate()
+            p.join()
+
+    measurement = output.variants[0].measurement
+    assert measurement.background_cpu_pct > 10
+    assert measurement.contention
+    measures = plugin.export_metrics(output)
+    assert all(m.dimensions["contention"] is True for m in measures)
+    assert by_name(measures, "Background CPU Load")[0].score == pytest.approx(measurement.background_cpu_pct)
+
+
+def test_contention_threshold_is_configurable(plugin, classification_sample):
+    load(plugin, classification_sample)
+    config = {**FAST_CONFIG, "target_feature": "target", "compare_int8": False, "contention_threshold_pct": 100}
+    measurement = plugin.evaluate(config).variants[0].measurement
+    # Background load can never exceed 100% of the machine, so nothing is flagged
+    assert measurement.contention_threshold_pct == 100
+    assert not measurement.contention
 
 
 def test_visualizations_reference_known_metrics(plugin):

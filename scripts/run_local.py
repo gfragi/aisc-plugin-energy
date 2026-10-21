@@ -24,6 +24,9 @@ def main() -> None:
     parser.add_argument("--country", help="ISO alpha-3 country for the carbon intensity, e.g. GRC")
     parser.add_argument("--intensity", type=float, help="Carbon intensity override in gCO2eq/kWh")
     parser.add_argument("--seconds", type=float, default=5.0, help="Minimum measurement time per variant")
+    parser.add_argument(
+        "--contention-threshold", type=float, default=10.0, help="Background CPU %% that flags contention"
+    )
     parser.add_argument("--out", type=Path, default=Path("output"))
     args = parser.parse_args()
 
@@ -44,6 +47,7 @@ def main() -> None:
         "min_duration_seconds": args.seconds,
         "country_iso_code": args.country,
         "carbon_intensity_g_per_kwh": args.intensity,
+        "contention_threshold_pct": args.contention_threshold,
     }
     output = plugin.evaluate(config)
     print()
@@ -52,7 +56,10 @@ def main() -> None:
 
     variants = list(dict.fromkeys(m.dimensions["variant"] for m in measures))
     first = measures[0].dimensions
-    print(f"\nmeasurement_mode={first['measurement_mode']}  intensity_source={first['intensity_source']}")
+    print(
+        f"\nmeasurement_mode={first['measurement_mode']}  intensity_source={first['intensity_source']}  "
+        f"contention={first['contention']}"
+    )
     print(f"\n{'Metric':<30}{'Unit':<14}" + "".join(f"{v:>16}" for v in variants))
     print("-" * (44 + 16 * len(variants)))
     for name in plugin.get_metrics():
