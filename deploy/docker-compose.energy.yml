@@ -1,0 +1,20 @@
+# Optional AISC compose override: let the energy-footprint plugin read CPU energy counters (RAPL).
+#
+# Linux hosts with Intel or AMD CPUs only. On Docker Desktop (macOS, Windows) the Linux VM has no
+# energy counters, so this changes nothing there and the plugin keeps reporting estimates.
+#
+# Usage, from the AISC repo (add it after the other compose files):
+#   docker compose ... -f /path/to/aisc-plugin-energy/deploy/docker-compose.energy.yml up
+# Check it worked:
+#   docker compose ... exec aisc-eval-worker python /app/plugins/aisc-plugin-energy/scripts/check_power_meters.py
+#
+# SECURITY: Docker hides /sys/devices/virtual/powercap from containers by default, because energy
+# counters can leak secrets through a side channel ("Platypus", GHSA-jq35-85cj-fj4p). The only way
+# to un-hide it is systempaths=unconfined, which also un-hides Docker's other masked paths
+# (/proc/kcore, /proc/keys, /sys/firmware, ...) for this container. Every plugin the eval worker
+# runs gets that access. Use this only on hosts dedicated to evaluation, with plugins you trust.
+
+services:
+  aisc-eval-worker:
+    security_opt:
+      - systempaths=unconfined

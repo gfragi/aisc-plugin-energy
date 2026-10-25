@@ -136,8 +136,8 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         With **Compare with INT8** a dynamically quantized copy of the model is measured too.
 
         **Measured or estimated.** Each result has a `measurement_mode` dimension.
-        `measured-rapl` / `measured-*` come from hardware counters (Linux hosts with
-        `/sys/class/powercap` mounted into the evaluation container). On Docker Desktop
+        `measured-rapl` / `measured-*` come from hardware counters (Linux hosts started with
+        the plugin's `deploy/docker-compose.energy.yml` override). On Docker Desktop
         (macOS, Windows) no counters are visible and energy is `estimated-tdp` from CPU load
         and the CPU's rated power. Set the project's CPU power setting to your chip's
         wattage for a better estimate. Comparisons between variants stay meaningful either way.

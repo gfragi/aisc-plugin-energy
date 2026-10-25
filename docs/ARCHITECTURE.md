@@ -267,9 +267,10 @@ flowchart TD
 
 | Host | What the container sees | Result |
 |---|---|---|
-| Linux, with `/sys/class/powercap` mounted into the eval container | Intel/AMD RAPL counters | `measured-rapl` |
-| Linux, with the NVIDIA container toolkit and `gpus: all` | NVML | GPU energy measured |
-| macOS / Windows (Docker Desktop) | A Linux VM with no hardware counters | `estimated-tdp` (or `estimated-user-power`) |
+| Linux, with `deploy/docker-compose.energy.yml` | Intel/AMD RAPL counters | `measured-rapl` |
+| Linux, without it | Nothing: Docker hides `/sys/devices/virtual/powercap` by default | `estimated-tdp` |
+| Linux, with the NVIDIA Container Toolkit and `deploy/docker-compose.energy-gpu.yml` | NVML | GPU energy measured |
+| macOS / Windows (Docker Desktop) | A Linux VM with no hardware counters (on Apple Silicon also x86 emulation, because AISC pins the worker to `linux/amd64`) | `estimated-tdp` (or `estimated-user-power`) |
 
 Two notes:
 - A configured CPU wattage is **ignored when RAPL is readable**, because forcing a wattage would
@@ -318,7 +319,11 @@ src/energy_footprint/
 └── quality.py               accuracy / R², task detection
 scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
-└── run_local.py             runs the plugin like the eval worker and prints a results table
+├── run_local.py             runs the plugin like the eval worker and prints a results table
+└── check_power_meters.py    shows which power meters are visible (stdlib only; run in the eval worker)
+deploy/
+├── docker-compose.energy.yml      AISC override: expose CPU energy counters (RAPL) on Linux hosts
+└── docker-compose.energy-gpu.yml  AISC override: expose NVIDIA GPUs (NVML)
 tests/                       pytest suite (uses the sample-data generator)
 ```
 

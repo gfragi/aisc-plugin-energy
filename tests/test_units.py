@@ -81,3 +81,10 @@ def test_feeds_per_column_inputs():
     feeds = build_feeds(Session(), pd.DataFrame({"capital-gain": [1, 2], "city": ["a", "b"]}))
     assert feeds["capital_gain"].dtype == np.float32 and feeds["capital_gain"].shape == (2, 1)
     assert feeds["city"].dtype == object
+
+
+def test_check_power_meters_runs(capsys):
+    import check_power_meters
+
+    check_power_meters.main()
+    assert "Expected measurement_mode:" in capsys.readouterr().out

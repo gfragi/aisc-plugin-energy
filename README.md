@@ -119,12 +119,40 @@ The plugin runs inside AISC's Linux eval container, so what it can measure depen
 
 | Host | Result (`measurement_mode`) | To improve it |
 |---|---|---|
-| Linux | `measured-rapl` if the CPU's RAPL counters are visible | Mount `/sys/class/powercap:/sys/class/powercap:ro` into `aisc-eval-worker` |
-| Linux + NVIDIA GPU | GPU energy measured too | NVIDIA container toolkit and `gpus: all` |
+| Linux, Intel/AMD CPU | `estimated-tdp` by default; `measured-rapl` with the override | Add `deploy/docker-compose.energy.yml` (see below) |
+| Linux + NVIDIA GPU | GPU energy measured too | NVIDIA Container Toolkit, then add `deploy/docker-compose.energy-gpu.yml` |
 | macOS / Windows (Docker Desktop) | `estimated-tdp`: CPU load × rated CPU power | Set `energy_cpu_power_watts` to your chip's real wattage (gives `estimated-user-power`) |
 
 Estimates still compare variants fairly, because both are estimated the same way. Treat the absolute kWh
 figures as approximate.
+
+### Turning on hardware measurement (Linux hosts)
+
+Add the override files after AISC's own compose files:
+
+```bash
+docker compose ... -f /path/to/aisc-plugin-energy/deploy/docker-compose.energy.yml up      # CPU (RAPL)
+docker compose ... -f /path/to/aisc-plugin-energy/deploy/docker-compose.energy-gpu.yml up  # + NVIDIA GPU
+```
+
+Then check what the plugin will see:
+
+```bash
+docker compose ... exec aisc-eval-worker python /app/plugins/aisc-plugin-energy/scripts/check_power_meters.py
+```
+
+> **Security trade-off.** Docker hides the CPU energy counters from containers on purpose: they can leak
+> secrets through a side channel ([Platypus, GHSA-jq35-85cj-fj4p](https://github.com/moby/moby/security/advisories/GHSA-jq35-85cj-fj4p)).
+> A plain volume mount can't undo that. `docker-compose.energy.yml` uses `security_opt: systempaths=unconfined`,
+> which also un-hides Docker's other masked paths for the eval worker, and every plugin the worker runs gets
+> that access. Use it only on hosts dedicated to evaluation, with plugins you trust.
+
+### Apple Silicon: x86 emulation
+
+AISC pins `aisc-eval-worker` to `platform: linux/amd64`. On an Apple Silicon Mac the worker therefore runs
+under x86 emulation: inference is slower and the energy figures don't represent native performance.
+`check_power_meters.py` warns about this (it reports the CPU as `VirtualApple`). For thesis-quality
+numbers, measure on a native Linux host.
 
 ## Development
 
