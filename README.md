@@ -6,7 +6,7 @@ that measures how much energy an ONNX model uses to make predictions, and how mu
 You give it a model and a test dataset. It runs the model over the dataset repeatedly while
 [CodeCarbon](https://codecarbon.io) tracks energy, then reports:
 
-- energy and CO2 emissions, total and per 1,000 inferences
+- energy and CO2 emissions, total and per inference (µJ and ng CO2eq)
 - latency, throughput, power draw and CPU utilization
 - model quality (accuracy or R²), if you name the target column
 - an **FP32 vs INT8** comparison: whether quantizing the model saves energy, and what it costs in quality
@@ -153,6 +153,28 @@ AISC pins `aisc-eval-worker` to `platform: linux/amd64`. On an Apple Silicon Mac
 under x86 emulation: inference is slower and the energy figures don't represent native performance.
 `check_power_meters.py` warns about this (it reports the CPU as `VirtualApple`). For thesis-quality
 numbers, measure on a native Linux host.
+
+## Troubleshooting
+
+**An evaluation shows "Attention needed", or the task is FAILURE in Flower.** AISC saves a failed
+plugin's error, but the webapp doesn't display it yet, and `plugin_execution.log` isn't attached when a
+plugin fails. To read the latest errors, run this from the AISC repo:
+
+```bash
+docker exec -w /app aisc-backend python manage.py shell -c '
+from aisc_backend.models import EvaluationPlugin
+for ep in EvaluationPlugin.objects.exclude(error_message="").order_by("-id")[:5]:
+    print(ep.plugin_config.plugin.display_name, ep.evaluation.pid)
+    print("  ", ep.error_message.strip().splitlines()[-1])'
+```
+
+When one plugin in an evaluation fails, AISC cancels the others (they show as REVOKED). Run this plugin
+in its own evaluation.
+
+**"The model and dataset don't match".** The model expects different input columns from the ones in the
+dataset. Upload the dataset the model was trained on, and set the target column so it is not fed to the
+model. With the sample data, pair `classification_mlp.onnx` with `classification_test.csv`, or
+`regression_mlp.onnx` with `regression_test.csv`.
 
 ## Development
 

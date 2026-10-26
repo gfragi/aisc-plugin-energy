@@ -48,8 +48,8 @@ def test_evaluate_classification_with_int8(plugin, classification_sample):
         assert energy.score > 0
         assert by_name(measures, "Mean Latency", variant)[0].score > 0
         assert by_name(measures, "Throughput", variant)[0].score > 0
-        # User intensity: emissions are exactly energy x intensity
-        assert emissions.score == pytest.approx(energy.score * 100.0 / 1000, rel=1e-6)
+        # User intensity: emissions are exactly energy x intensity (Wh x g/kWh = mg)
+        assert emissions.score == pytest.approx(energy.score * 100.0, rel=1e-6)
         assert emissions.dimensions["intensity_source"] == IntensitySource.USER.value
         assert emissions.dimensions["measurement_mode"].startswith(("measured-", "estimated-"))
 
@@ -107,7 +107,7 @@ def test_artifacts_uploaded(plugin, classification_sample):
     load(plugin, classification_sample)
     plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False})
     assert set(uploaded) == {"energy_summary.csv", "energy_report.json"}
-    assert b"energy_wh_per_1k" in uploaded["energy_summary.csv"]
+    assert b"energy_uj_per_inference" in uploaded["energy_summary.csv"]
 
 
 def test_third_party_notices_are_quiet(plugin, classification_sample, caplog):
@@ -177,3 +177,15 @@ def test_progress_reported(plugin, classification_sample):
     assert np.all(np.array(values) <= 1.0)
     # Throttled: roughly one event per 0.5 s per variant, not one per pass
     assert len(progress) < 20
+
+
+def test_mismatched_model_and_dataset_explains_the_problem(plugin, classification_sample, regression_sample):
+    # The pair from the first AISC run: classification model (12 inputs) with the regression dataset (8 features)
+    plugin.set_input_content("model", classification_sample[0])
+    plugin.set_input_content("test-dataset", regression_sample[1])
+    with pytest.raises(ValueError) as error:
+        plugin.evaluate({**FAST_CONFIG, "target_feature": "target"})
+    message = str(error.value)
+    assert "don't match" in message
+    assert "expects 12 features" in message
+    assert "has 8 feature columns (feature_0, feature_1, feature_2, feature_3, feature_4, … feature_7" in message

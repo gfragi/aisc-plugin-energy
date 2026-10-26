@@ -41,28 +41,35 @@ CPU_POWER_SETTING = "energy_cpu_power_watts"
 ZONE_SETTING = "electricity_maps_zone"
 TOKEN_SECRET = "electricity_maps_api_token"
 
-# Metric name -> (unit, direction, description)
+# Metric name -> (unit, direction, description).
+# Units are chosen so typical values land between ~0.1 and 1000: the AISC table rounds to three
+# decimals and chart axes truncate long labels. Percentages use "percent", because the AISC KPI card
+# treats "%" scores <= 1 as fractions and would show -25.3 as -2530%.
 METRICS: dict[str, tuple[str, MetricDirection, str]] = {
-    "Energy Consumed": ("kWh", MetricDirection.LOWER_IS_BETTER, "Total energy over all measured passes"),
-    "Energy per 1k Inferences": ("Wh", MetricDirection.LOWER_IS_BETTER, "Energy per 1,000 predicted rows"),
-    "CPU Energy": ("kWh", MetricDirection.LOWER_IS_BETTER, "CPU share of the total energy"),
-    "RAM Energy": ("kWh", MetricDirection.LOWER_IS_BETTER, "RAM share of the total energy"),
-    "GPU Energy": ("kWh", MetricDirection.LOWER_IS_BETTER, "GPU share of the total energy"),
-    "CO2 Emissions": ("kg CO2eq", MetricDirection.LOWER_IS_BETTER, "Total emissions over all measured passes"),
-    "Emissions per 1k Inferences": ("g CO2eq", MetricDirection.LOWER_IS_BETTER, "Emissions per 1,000 predicted rows"),
+    "Energy Consumed": ("Wh", MetricDirection.LOWER_IS_BETTER, "Total energy over all measured passes"),
+    "Energy per Inference": ("µJ", MetricDirection.LOWER_IS_BETTER, "Energy per predicted row"),
+    "CPU Energy": ("Wh", MetricDirection.LOWER_IS_BETTER, "CPU share of the total energy"),
+    "RAM Energy": ("Wh", MetricDirection.LOWER_IS_BETTER, "RAM share of the total energy (estimated from RAM size)"),
+    "GPU Energy": ("Wh", MetricDirection.LOWER_IS_BETTER, "GPU share of the total energy"),
+    "CO2 Emissions": ("mg CO2eq", MetricDirection.LOWER_IS_BETTER, "Total emissions over all measured passes"),
+    "Emissions per Inference": ("ng CO2eq", MetricDirection.LOWER_IS_BETTER, "Emissions per predicted row"),
     "Mean Latency": ("ms", MetricDirection.LOWER_IS_BETTER, "Mean latency per batch"),
     "P95 Latency": ("ms", MetricDirection.LOWER_IS_BETTER, "95th percentile latency per batch"),
     "Throughput": ("rows/s", MetricDirection.HIGHER_IS_BETTER, "Predicted rows per second of inference time"),
     "Average Power": ("W", MetricDirection.LOWER_IS_BETTER, "Mean power draw during measurement"),
-    "CPU Utilization": ("%", MetricDirection.NEUTRAL, "Share of the machine's CPU capacity used by the inference"),
+    "CPU Utilization": (
+        "percent",
+        MetricDirection.NEUTRAL,
+        "Share of the machine's CPU capacity used by the inference",
+    ),
     "Background CPU Load": (
-        "%",
+        "percent",
         MetricDirection.LOWER_IS_BETTER,
         "Share of the machine's CPU capacity used by other work during measurement",
     ),
     "Carbon Intensity": ("g CO2eq/kWh", MetricDirection.NEUTRAL, "Grid carbon intensity used for emissions"),
     "Model Quality": ("", MetricDirection.HIGHER_IS_BETTER, "Accuracy (classification) or R² (regression)"),
-    "Energy Savings vs FP32": ("%", MetricDirection.HIGHER_IS_BETTER, "Energy per inference saved by INT8"),
+    "Energy Savings vs FP32": ("percent", MetricDirection.HIGHER_IS_BETTER, "Energy per inference saved by INT8"),
     "Quality Delta vs FP32": ("", MetricDirection.HIGHER_IS_BETTER, "INT8 quality minus FP32 quality"),
 }
 
@@ -352,14 +359,14 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
 
         for v in evaluation_output.variants:
             m = v.measurement
-            add("Energy Consumed", m.energy_kwh, m.variant, m)
-            add("Energy per 1k Inferences", m.energy_wh_per_1k, m.variant, m)
-            add("CPU Energy", m.cpu_energy_kwh, m.variant, m)
-            add("RAM Energy", m.ram_energy_kwh, m.variant, m)
+            add("Energy Consumed", m.energy_kwh * 1000, m.variant, m)
+            add("Energy per Inference", m.energy_uj_per_inference, m.variant, m)
+            add("CPU Energy", m.cpu_energy_kwh * 1000, m.variant, m)
+            add("RAM Energy", m.ram_energy_kwh * 1000, m.variant, m)
             if m.gpu_tracked:
-                add("GPU Energy", m.gpu_energy_kwh, m.variant, m)
-            add("CO2 Emissions", m.emissions_kg, m.variant, m)
-            add("Emissions per 1k Inferences", m.emissions_g_per_1k, m.variant, m)
+                add("GPU Energy", m.gpu_energy_kwh * 1000, m.variant, m)
+            add("CO2 Emissions", m.emissions_kg * 1e6, m.variant, m)
+            add("Emissions per Inference", m.emissions_ng_per_inference, m.variant, m)
             add("Mean Latency", m.mean_latency_ms, m.variant, m)
             add("P95 Latency", m.p95_latency_ms, m.variant, m)
             add("Throughput", m.throughput, m.variant, m)
@@ -375,8 +382,10 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             if baseline is None or v is baseline:
                 continue
             m, base = v.measurement, baseline.measurement
-            if base.energy_wh_per_1k > 0:
-                savings = (base.energy_wh_per_1k - m.energy_wh_per_1k) / base.energy_wh_per_1k * 100
+            if base.energy_uj_per_inference > 0:
+                savings = (
+                    (base.energy_uj_per_inference - m.energy_uj_per_inference) / base.energy_uj_per_inference * 100
+                )
                 add("Energy Savings vs FP32", savings, m.variant, m)
             if v.quality is not None and baseline.quality is not None:
                 add(
@@ -400,8 +409,8 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             )
 
         visualizations = [
-            bars(["Energy per 1k Inferences"], "Energy per 1,000 Inferences (Wh)", "Lower is better"),
-            bars(["Emissions per 1k Inferences"], "Emissions per 1,000 Inferences (g CO2eq)", "Lower is better"),
+            bars(["Energy per Inference"], "Energy per Inference (µJ)", "Lower is better"),
+            bars(["Emissions per Inference"], "Emissions per Inference (ng CO2eq)", "Lower is better"),
             bars(["Mean Latency", "P95 Latency"], "Latency per Batch (ms)", "Lower is better"),
             bars(["Throughput"], "Throughput (rows/s)", "Higher is better"),
         ]

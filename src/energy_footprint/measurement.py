@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 RAPL_ENERGY_FILES = "/sys/class/powercap/intel-rapl*/energy_uj"
 PROGRESS_INTERVAL_S = 0.5
+KWH_TO_UJ = 3.6e12  # 1 kWh = 3.6 MJ
+KG_TO_NG = 1e12
 # Default: other work using more than this share of the machine's CPU capacity skews energy and latency
 CONTENTION_THRESHOLD_PCT = 10.0
 
@@ -71,12 +73,12 @@ class MeasurementResult:
         return self.passes * self.rows
 
     @property
-    def energy_wh_per_1k(self) -> float:
-        return self.energy_kwh * 1000 / self.inferences * 1000 if self.inferences else 0.0
+    def energy_uj_per_inference(self) -> float:
+        return self.energy_kwh * KWH_TO_UJ / self.inferences if self.inferences else 0.0
 
     @property
-    def emissions_g_per_1k(self) -> float:
-        return self.emissions_kg * 1000 / self.inferences * 1000 if self.inferences else 0.0
+    def emissions_ng_per_inference(self) -> float:
+        return self.emissions_kg * KG_TO_NG / self.inferences if self.inferences else 0.0
 
     @property
     def average_power_w(self) -> float:
@@ -108,8 +110,8 @@ class MeasurementResult:
         data.pop("batch_latencies_s")
         data.update(
             inferences=self.inferences,
-            energy_wh_per_1k=self.energy_wh_per_1k,
-            emissions_g_per_1k=self.emissions_g_per_1k,
+            energy_uj_per_inference=self.energy_uj_per_inference,
+            emissions_ng_per_inference=self.emissions_ng_per_inference,
             average_power_w=self.average_power_w,
             carbon_intensity_g_per_kwh=self.carbon_intensity_g_per_kwh,
             mean_latency_ms=self.mean_latency_ms,

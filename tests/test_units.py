@@ -88,3 +88,11 @@ def test_check_power_meters_runs(capsys):
 
     check_power_meters.main()
     assert "Expected measurement_mode:" in capsys.readouterr().out
+
+
+def test_units_avoid_aisc_percent_heuristic():
+    # The AISC KPI card multiplies "%" scores <= 1 by 100 (treating them as fractions), so a
+    # value of -25.3 would show as -2530%. Percentages must use the "percent" unit instead.
+    from energy_footprint.plugin import METRICS
+
+    assert not [name for name, (unit, _, _) in METRICS.items() if "%" in unit]

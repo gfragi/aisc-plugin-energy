@@ -165,25 +165,31 @@ In words:
 
 ### 4.1 Metrics (shown on the results page)
 
-Each variant gets one value per metric. Per-1,000-inference values are the fair way to compare
+Each variant gets one value per metric. Per-inference values are the fair way to compare
 variants, because they may complete different numbers of passes in the same time.
 
 | Metric | Unit | Better | How it's calculated |
 |---|---|---|---|
-| Energy Consumed | kWh | lower | CodeCarbon total energy over all measured passes (× PUE) |
-| **Energy per 1k Inferences** | Wh | lower | energy ÷ (passes × rows) × 1,000 |
-| CPU / RAM / GPU Energy | kWh | lower | CodeCarbon breakdown (GPU only if a GPU was tracked) |
-| CO2 Emissions | kg CO2eq | lower | energy × carbon intensity |
-| **Emissions per 1k Inferences** | g CO2eq | lower | emissions ÷ inferences × 1,000 |
+| Energy Consumed | Wh | lower | CodeCarbon total energy over all measured passes (× PUE) |
+| **Energy per Inference** | µJ | lower | energy ÷ (passes × rows) |
+| CPU / RAM / GPU Energy | Wh | lower | CodeCarbon breakdown (GPU only if a GPU was tracked). RAM is estimated from RAM size, not measured. |
+| CO2 Emissions | mg CO2eq | lower | energy × carbon intensity |
+| **Emissions per Inference** | ng CO2eq | lower | emissions ÷ inferences |
 | Mean / P95 Latency | ms | lower | time per batch |
 | Throughput | rows/s | higher | inferences ÷ total inference time |
 | Average Power | W | lower | energy ÷ duration |
-| CPU Utilization | % | — | process CPU time ÷ (duration × CPU count) |
-| Background CPU Load | % | lower | machine CPU use − this process's CPU use, over the measurement window |
+| CPU Utilization | percent | — | process CPU time ÷ (duration × CPU count) |
+| Background CPU Load | percent | lower | machine CPU use − this process's CPU use, over the measurement window |
 | Carbon Intensity | g CO2eq/kWh | — | the intensity actually used |
 | Model Quality | — | higher | Accuracy or R² (only when a target is set) |
-| Energy Savings vs FP32 | % | higher | (FP32 − INT8) energy per 1k ÷ FP32 (INT8 only) |
+| Energy Savings vs FP32 | percent | higher | (FP32 − INT8) energy per inference ÷ FP32 × 100 (INT8 only) |
 | Quality Delta vs FP32 | — | higher | INT8 quality − FP32 quality (INT8 only) |
+
+**Why these units.** They are chosen so typical values land between about 0.1 and 1000, because
+the AISC results table rounds to three decimals and chart axes cut off long labels. For example, a
+small tabular model uses a few µJ and well under 1 ng CO2eq per inference. Percentages use the unit
+`percent` rather than `%`: the AISC KPI card treats `%` values of 1 or less as fractions and would
+show −25.3 as −2530%. The JSON and CSV reports keep CodeCarbon's own units (kWh, kg).
 
 ### 4.2 Dimensions (attached to every metric value)
 
@@ -197,8 +203,8 @@ variants, because they may complete different numbers of passes in the same time
 ### 4.3 Charts
 
 - Bar charts with FP32 and INT8 side by side:
-  - energy per 1,000 inferences;
-  - emissions per 1,000 inferences;
+  - energy per inference;
+  - emissions per inference;
   - latency;
   - throughput;
   - model quality (if a target is set);
