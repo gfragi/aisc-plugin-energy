@@ -66,6 +66,9 @@ The plugin needs three kinds of input. You attach them on different screens of t
 
 ### 2.2 Evaluation config (form shown for each evaluation)
 
+How to choose the values, with recipes, is in the README section *Choosing the settings*. Each field
+also has a description in the form, and the report lists the values each run used.
+
 | Field | Default | Meaning |
 |---|---|---|
 | `target_feature` | none | Ground-truth column. It is taken out of the model inputs, and when set, model quality is reported. Picked from a dropdown once the dataset has been parsed. |
@@ -74,8 +77,8 @@ The plugin needs three kinds of input. You attach them on different screens of t
 | `warmup_runs` | 3 | Passes that run *before* measuring starts, so caches and lazy setup don't skew the numbers. |
 | `repetitions` | 10 | Minimum number of measured passes over the dataset. |
 | `min_duration_seconds` | 5 | Minimum measurement time. Passes repeat until **both** this time and `repetitions` are reached, because very short runs give unreliable energy readings. |
-| `batch_size` | 0 | Rows per `session.run` call. 0 means the whole dataset in one batch. |
-| `contention_threshold_pct` | 10 | Results are marked `contention = true` when other work uses more than this % of the machine's CPU. |
+| `batch_size` | 0 | Rows per `session.run` call. 0 means the whole dataset in one batch. Energy per inference depends strongly on it. |
+| `contention_threshold_pct` | 10 | Energy and latency results are marked unreliable (error, `contention = true`) when other work uses more than this % of the machine's CPU. |
 | `tracking_mode` | `process` | `process` counts only the evaluation's share of the machine; `machine` counts the whole machine. |
 | `country_iso_code` | none | Overrides the project's country for this evaluation (3-letter code, e.g. `GRC`). |
 | `carbon_intensity_g_per_kwh` | none | Overrides the carbon intensity for this evaluation. |
@@ -223,6 +226,7 @@ Metric values affected by contention also get an **error** text (the AISC table'
 
 | File | Contents |
 |---|---|
+| `results_interpretation.md` | Plain-language explanation of the run, rendered by AISC: reliability, the INT8 verdict, per-inference values scaled to a billion predictions, how energy and emissions were obtained, and how to read each chart. Built by `interpretation.py`. |
 | `energy_summary.csv` | One row per variant with every summary figure. Easy to open in a spreadsheet. |
 | `energy_report.json` | Everything in the CSV, plus every batch latency and the hardware/environment details (OS, CPU model, RAM, country, PUE, CodeCarbon version). Useful for audit and reproducibility. |
 
@@ -346,6 +350,7 @@ src/energy_footprint/
 ├── onnx_feeds.py            DataFrame → ONNX inputs; batching
 ├── measurement.py           warm-up, measured loop, CodeCarbon tracker, measurement-mode detection
 ├── carbon_intensity.py      carbon intensity resolution, Electricity Maps lookup
+├── interpretation.py        plain-language Markdown report (verdict rules and thresholds)
 └── quality.py               accuracy / R², task detection
 scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs

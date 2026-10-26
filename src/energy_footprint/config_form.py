@@ -33,53 +33,94 @@ class ConfigForm(BaseModel):
     target_feature: str | None = Field(
         default=None,
         title="Target Column",
-        description="Ground-truth column. It is excluded from the model inputs and, "
-        "when set, model quality is reported next to energy.",
+        description="The column with the true labels or values. It is removed from the model inputs. "
+        "Set it to get model quality and the INT8 quality check; leave it empty if the dataset has no labels. "
+        "Load the config from the dataset to pick it from a dropdown.",
     )
-    task_type: TaskType = Field(default=TaskType.AUTO, title="Task Type")
+    task_type: TaskType = Field(
+        default=TaskType.AUTO,
+        title="Task Type",
+        description="Decides the quality metric: accuracy (classification) or R² (regression). 'auto' picks "
+        "classification for text or integer targets and for decimal targets with at most 20 distinct whole "
+        "values, otherwise regression. Set it explicitly for an integer regression target, e.g. a price in "
+        "whole euros.",
+    )
     compare_int8: bool = Field(
         default=True,
         title="Compare with INT8",
-        description="Also measure a dynamically quantized (INT8) copy of the model.",
+        description="Also measure a dynamically quantized (INT8) copy of the model, to see whether "
+        "quantization saves energy and what it costs in quality. Turn off to halve the run time when you "
+        "only need the original model's footprint.",
     )
-    warmup_runs: int = Field(default=3, ge=0, le=100, title="Warm-up Passes")
-    repetitions: int = Field(default=10, ge=1, le=10_000, title="Measured Passes")
+    warmup_runs: int = Field(
+        default=3,
+        ge=0,
+        le=100,
+        title="Warm-up Passes",
+        description="Passes over the dataset before measuring starts, so one-off setup (memory allocation, "
+        "caches) isn't counted. 3 is enough for most models; use 5-10 for large models.",
+    )
+    repetitions: int = Field(
+        default=10,
+        ge=1,
+        le=10_000,
+        title="Measured Passes",
+        description="Minimum number of measured passes over the dataset. More passes give steadier latency "
+        "figures. Usually the minimum time below decides how many passes run; raise this only for slow "
+        "models where one pass takes longer than a second.",
+    )
     min_duration_seconds: float = Field(
         default=5.0,
         ge=0,
         le=3600,
         title="Minimum Measurement Time (s)",
-        description="Passes are repeated until this time is reached; very short runs give unreliable readings.",
+        description="Passes repeat until both this time and the measured passes are reached. Energy is "
+        "sampled every 0.5 s, so short runs give noisy readings. 5 s for a quick check, 30-60 s for numbers "
+        "you will report. The run takes about this long per variant (twice with INT8).",
     )
-    batch_size: int = Field(default=0, ge=0, title="Batch Size", description="0 runs the whole dataset as one batch.")
+    batch_size: int = Field(
+        default=0,
+        ge=0,
+        title="Batch Size",
+        description="Rows per model call. Energy per inference depends strongly on it, so match how the model "
+        "will be used: 1 for single real-time requests, e.g. 32-256 for batch scoring. "
+        "0 sends the whole dataset in one call (the most efficient case).",
+    )
     contention_threshold_pct: float = Field(
         default=10.0,
         ge=0,
         le=100,
         title="Contention Threshold (%)",
-        description="Results are flagged when other work uses more than this share of the machine's CPU. "
-        "Raise it on desktops, where idle background load is often 10-25%.",
+        description="Energy and latency results are marked unreliable when other work (other plugins or "
+        "evaluations) uses more than this share of the machine's CPU. Keep 10% in AISC; raise it to 20-30% "
+        "for local runs on a desktop, where idle background load is often 10-25%.",
     )
     tracking_mode: TrackingMode = Field(
         default=TrackingMode.PROCESS,
         title="Tracking Mode",
-        description="'process' attributes energy to the evaluation process only; 'machine' counts the whole machine.",
+        description="'process' (recommended) counts only the evaluation's share of the machine's power, "
+        "which is what you want to compare models. 'machine' counts the whole machine, including idle "
+        "power and other work; use it only on a dedicated machine to measure the full server footprint.",
     )
     country_iso_code: str | None = Field(
         default=None,
         title="Country (ISO 3166-1 alpha-3)",
-        description="Overrides the project's country for this evaluation, e.g. LUX, GRC, DEU.",
+        description="Country whose average grid carbon intensity converts energy into CO2, e.g. LUX, GRC, DEU. "
+        "Use the country where the model will run. Leave empty to use the project setting (default LUX). "
+        "Ignored when a carbon intensity is set.",
     )
     carbon_intensity_g_per_kwh: float | None = Field(
         default=None,
         gt=0,
         title="Carbon Intensity Override (gCO2eq/kWh)",
-        description="Look up your region on https://app.electricitymaps.com to use a precise value.",
+        description="Grams of CO2eq per kWh of your electricity. Overrides the country average and the "
+        "project setting. Use it when you know your grid or supplier, e.g. from https://app.electricitymaps.com "
+        "(the yearly average for your zone).",
     )
     dataset_columns: list[str] = Field(
         default_factory=list,
         title="Dataset Columns",
-        description="Filled in from the dataset.",
+        description="Filled in from the dataset; used for the Target Column dropdown.",
     )
 
     @field_validator("target_feature", "country_iso_code", mode="before")

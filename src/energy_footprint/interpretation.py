@@ -1,0 +1,260 @@
+"""Plain-language interpretation of a run, uploaded as a Markdown report next to the metrics."""
+
+from typing import TYPE_CHECKING
+
+from .carbon_intensity import IntensitySource
+from .config_form import ConfigForm
+from .measurement import KWH_TO_UJ, MeasurementResult
+
+if TYPE_CHECKING:
+    from .plugin import EvaluationOutput, VariantOutput
+
+# Rules of thumb for the verdict. Energy differences below this are treated as no clear difference,
+# because repeated runs of the same model vary by a few percent.
+SAVINGS_CLEAR_PCT = 5.0
+# Quality drops up to this (accuracy or R²) are treated as negligible
+QUALITY_NEGLIGIBLE = 0.01
+QUALITY_SMALL = 0.02
+# Scale for absolute figures, so tiny per-inference values become tangible
+SCALE_INFERENCES = 1_000_000_000
+SCALE_LABEL = "1B"
+
+MODE_EXPLANATIONS = {
+    "measured-rapl": "measured with the CPU's hardware energy counters (Intel/AMD RAPL)",
+    "measured-powermetrics": "measured with Apple's powermetrics",
+    "measured-windows-emi": "measured with Windows' energy meter",
+    "measured-power-gadget": "measured with Intel Power Gadget",
+    "estimated-tdp": "estimated from CPU load and the CPU's rated power (TDP), because no hardware energy "
+    "counters were visible",
+    "estimated-user-power": "estimated from CPU load and the CPU power set in the project settings",
+}
+
+INTENSITY_EXPLANATIONS = {
+    IntensitySource.USER: "the value you set",
+    IntensitySource.ELECTRICITY_MAPS_LIVE: "the live value from Electricity Maps",
+    IntensitySource.COUNTRY_AVERAGE: "CodeCarbon's yearly average for the country",
+}
+
+
+def _pct_change(new: float, base: float) -> float:
+    return (new - base) / base * 100 if base else 0.0
+
+
+def _faster_or_slower(change_pct: float) -> str:
+    return f"{abs(change_pct):.0f}% {'slower' if change_pct > 0 else 'faster'}"
+
+
+def _reliability_section(measurements: list[MeasurementResult]) -> list[str]:
+    contended = [m for m in measurements if m.contention]
+    threshold = measurements[0].contention_threshold_pct
+    if not contended:
+        highest = max(m.background_cpu_pct for m in measurements)
+        return [
+            (
+                "**Reliable.** Other work used at most "
+                f"{highest:.0f}% of the machine's CPU while measuring (threshold {threshold:.0f}%), "
+                "so the energy and latency figures reflect the model."
+            )
+        ]
+    loads = ", ".join(f"{m.background_cpu_pct:.0f}% of the machine's CPU during {m.variant}" for m in contended)
+    return [
+        (
+            f"> ⚠️ **Not reliable.** Other work competed for the CPU while measuring ({loads}; threshold {threshold:.0f}%). "
+            "Energy, emissions, latency and throughput are skewed, and the comparison below may be wrong: "
+            "a parallel evaluation once turned a 14% INT8 saving into a −163% loss. "
+            "Re-run this evaluation when no other evaluation or plugin is running."
+        ),
+    ]
+
+
+def _int8_section(base: "VariantOutput", int8: "VariantOutput") -> list[str]:
+    b, m = base.measurement, int8.measurement
+    savings = -_pct_change(m.energy_uj_per_inference, b.energy_uj_per_inference)
+    latency = _pct_change(m.mean_latency_ms, b.mean_latency_ms)
+
+    if savings >= SAVINGS_CLEAR_PCT:
+        energy = f"INT8 uses **{savings:.0f}% less energy** per inference than FP32"
+    elif savings <= -SAVINGS_CLEAR_PCT:
+        energy = f"INT8 uses **{-savings:.0f}% more energy** per inference than FP32"
+    else:
+        energy = f"INT8 and FP32 use **about the same energy** per inference ({savings:+.1f}%)"
+    lines = [f"{energy}, and is {_faster_or_slower(latency)} per batch."]
+
+    quality_drop = None
+    if base.quality is not None and int8.quality is not None:
+        quality_drop = base.quality.score - int8.quality.score
+        metric = base.quality.metric
+        if quality_drop <= QUALITY_NEGLIGIBLE:
+            impact = "a negligible change"
+        elif quality_drop <= QUALITY_SMALL:
+            impact = "a small drop"
+        else:
+            impact = "a significant drop"
+        lines.append(
+            f"{metric} goes from {base.quality.score:.4f} to {int8.quality.score:.4f} ({-quality_drop:+.2g}), {impact}."
+        )
+
+    if savings >= SAVINGS_CLEAR_PCT and (quality_drop is None or quality_drop <= QUALITY_NEGLIGIBLE):
+        verdict = "**Verdict: INT8 is worth it.** It saves energy" + (
+            " without a meaningful loss in quality."
+            if quality_drop is not None
+            else "; set a target column to check quality too."
+        )
+    elif savings >= SAVINGS_CLEAR_PCT:
+        verdict = (
+            "**Verdict: a trade-off.** INT8 saves energy but loses quality. Decide whether the "
+            f"{quality_drop:.3f} drop is acceptable for your use."
+        )
+    elif savings <= -SAVINGS_CLEAR_PCT:
+        verdict = (
+            "**Verdict: keep FP32.** Dynamic INT8 quantization costs more than it saves here. This is common "
+            "for small models, where quantizing activations on every call outweighs the cheaper arithmetic."
+        )
+    else:
+        verdict = "**Verdict: no clear gain.** INT8 doesn't change the energy use meaningfully; keep FP32."
+    if b.contention or m.contention:
+        verdict = verdict.replace("**Verdict:", "**Provisional verdict (results not reliable):", 1)
+    lines.append(verdict)
+    lines.append(
+        f"Rules of thumb: energy differences under {SAVINGS_CLEAR_PCT:.0f}% count as no clear difference, and "
+        f"quality drops up to {QUALITY_NEGLIGIBLE} as negligible."
+    )
+    return lines
+
+
+def _variant_row(v: "VariantOutput") -> str:
+    m = v.measurement
+    energy_wh = m.energy_uj_per_inference * SCALE_INFERENCES / KWH_TO_UJ * 1000
+    emissions_g = m.emissions_ng_per_inference * SCALE_INFERENCES / 1e9
+    quality = f"{v.quality.score:.4f}" if v.quality is not None else "—"
+    return (
+        f"| {m.variant} | {m.energy_uj_per_inference:.3g} µJ | {energy_wh:.3g} Wh | {emissions_g:.3g} g "
+        f"| {m.mean_latency_ms:.3g} ms | {m.throughput:,.0f} | {quality} |"
+    )
+
+
+def _settings_section(output: "EvaluationOutput") -> list[str]:
+    config, settings = output.config, output.settings
+    if config is None:
+        return []
+    m = output.variants[0].measurement
+    batch = f"{config.batch_size} rows" if config.batch_size else f"whole dataset ({m.rows:,} rows)"
+    rows = [
+        ("Target column", config.target_feature or "none (no quality check)", "enables model quality"),
+        ("Compare with INT8", "yes" if config.compare_int8 else "no", "adds the INT8 comparison"),
+        ("Batch size", batch, "energy per inference depends strongly on it"),
+        ("Warm-up passes", str(config.warmup_runs), "excluded from the measurement"),
+        (
+            "Measured passes / minimum time",
+            f"{config.repetitions} / {config.min_duration_seconds:g} s",
+            "longer runs give steadier energy readings",
+        ),
+        ("Contention threshold", f"{config.contention_threshold_pct:g}%", "above it, results are unreliable"),
+        ("Tracking mode", config.tracking_mode.value, "'process' counts only this evaluation's share"),
+    ]
+    if settings is not None:
+        rows.append(("Country / PUE", f"{settings.country_iso_code} / {settings.pue:g}", "used for emissions"))
+    defaults = ConfigForm()
+    lines = [
+        "## Settings used",
+        "",
+        "| Setting | Value | Why it matters |",
+        "|---|---|---|",
+        *(f"| {name} | {value} | {why} |" for name, value, why in rows),
+        "",
+    ]
+    tips = []
+    if config.min_duration_seconds < 30:
+        tips.append(
+            f"The minimum time was {config.min_duration_seconds:g} s: fine for a quick check, but use 30-60 s "
+            "for numbers you will report."
+        )
+    if config.batch_size == 0:
+        tips.append(
+            "The whole dataset ran as one batch, the most efficient case. If the model will serve single "
+            "requests, re-run with batch size 1 to see the energy per inference in that setting."
+        )
+    if config.contention_threshold_pct > defaults.contention_threshold_pct:
+        tips.append(
+            f"The contention threshold was raised to {config.contention_threshold_pct:g}%, so more background "
+            "load was accepted."
+        )
+    lines += [*(f"- {tip}" for tip in tips), ""] if tips else []
+    lines.append("See the README section *Choosing the settings* for what each setting does.")
+    return lines
+
+
+def interpret(output: "EvaluationOutput") -> str:
+    """Markdown report explaining what the run's results mean."""
+    variants = output.variants
+    measurements = [v.measurement for v in variants]
+    first = measurements[0]
+    base = next((v for v in variants if v.measurement.variant == "fp32"), None)
+    int8 = next((v for v in variants if v.measurement.variant == "int8"), None)
+
+    lines = ["# What these results mean", "", "## Can you trust them?", ""]
+    lines += _reliability_section(measurements)
+    lines += [""]
+
+    if base is not None and int8 is not None:
+        lines += ["## Should you use INT8?", ""]
+        lines += [*(f"{line}\n" for line in _int8_section(base, int8))]
+
+    lines += [
+        "## The numbers at scale",
+        "",
+        f"Per-inference values are tiny, so here they are scaled to {SCALE_INFERENCES:,} predictions:",
+        "",
+        (
+            f"| Variant | Energy per inference | Energy per {SCALE_LABEL} | CO2 per {SCALE_LABEL} "
+            "| Mean latency (batch) | Throughput (rows/s) | Quality |"
+        ),
+        "|---|---|---|---|---|---|---|",
+        *(_variant_row(v) for v in variants),
+        "",
+        "## How the numbers were obtained",
+        "",
+        f"- **Energy** was {MODE_EXPLANATIONS.get(first.measurement_mode, first.measurement_mode)}."
+        + (
+            " Treat absolute values as estimates; comparisons between variants mostly reflect run time and CPU load."
+            if first.measurement_mode.startswith("estimated")
+            else ""
+        ),
+        (
+            f"- **Emissions** are energy × {first.carbon_intensity_g_per_kwh:.0f} g CO2eq/kWh, "
+            f"{INTENSITY_EXPLANATIONS.get(output.intensity.source, output.intensity.source.value)}."
+        ),
+        f"- After warm-up, each variant ran over the {first.rows:,} rows repeatedly: "
+        + ", ".join(f"{m.variant} {m.passes:,} passes in {m.duration_s:.1f} s" for m in measurements)
+        + ".",
+    ]
+    cpu_model = str(first.hardware.get("cpu_model") or "")
+    if "VirtualApple" in cpu_model:
+        lines.append(
+            "- The CPU reports as *VirtualApple*: the eval worker ran x86 code under emulation on Apple "
+            "Silicon. Latency and energy differ from native hardware, and the INT8 vs FP32 comparison may "
+            "too."
+        )
+
+    lines += ["", *_settings_section(output)]
+
+    lines += [
+        "",
+        "## Reading the charts",
+        "",
+        "- **Background CPU Load**: check first. Above the threshold, the other results are unreliable.",
+        (
+            "- **Energy / Emissions per Inference**: the fair comparison between variants (lower is better). "
+            "Totals depend on how many passes each variant completed, so don't compare *Energy Consumed*."
+        ),
+        (
+            "- **Latency per Batch**: time for one batch (the whole dataset when batch size is 0). "
+            "P95 shows the slow outliers."
+        ),
+        "- **Throughput**: rows predicted per second of inference time (higher is better).",
+        "- **Model Quality**: accuracy or R² on the test dataset, to weigh energy against quality.",
+        "- **INT8 Energy Savings**: positive means INT8 saves energy; negative means it costs more.",
+        "",
+        "Chart axes don't always start at zero, so check the values, not just the bar heights.",
+    ]
+    return "\n".join(lines) + "\n"

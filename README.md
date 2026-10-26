@@ -79,7 +79,62 @@ Then start AISC and, in the webapp:
 3. Create an evaluation and attach the **ONNX model** and the **test dataset**. In the config form,
    load the config from the dataset; this fills the target-column dropdown.
 4. Run it. Results show as bar charts (FP32 vs INT8) and a table. The report files
-   `energy_summary.csv` and `energy_report.json` are attached to the evaluation.
+   `results_interpretation.md`, `energy_summary.csv` and `energy_report.json` are attached to the
+   evaluation.
+
+### Reading the results
+
+Open **`results_interpretation.md`** under *Artifacts* on the results page. AISC renders it as a page
+that explains the run in plain language:
+
+- **Can you trust them?** Whether other work skewed the measurement, and what to do about it.
+- **Should you use INT8?** The energy, speed and quality differences and a verdict: *INT8 is worth
+  it*, *a trade-off*, *keep FP32* or *no clear gain*. The verdict is marked provisional when the run
+  was not reliable. Energy differences under 5% count as no clear difference, and quality drops up to
+  0.01 as negligible.
+- **The numbers at scale.** Per-inference values scaled to a billion predictions, so they are easier
+  to grasp.
+- **How the numbers were obtained.** Measured or estimated energy, which carbon intensity was used,
+  how many passes ran, and a note when the eval worker ran under x86 emulation.
+- **Reading the charts.** What each chart shows and how to read it.
+
+## Choosing the settings
+
+Each evaluation has a config form. Every field has a description in the form; this section explains how
+to pick the values. The *Settings used* section of `results_interpretation.md` shows the values each
+run used.
+
+### Start from a recipe
+
+| Goal | Batch size | Minimum time | Compare with INT8 | Contention threshold |
+|---|---|---|---|---|
+| Quick check that it works | 0 | 5 s (default) | on | 10% |
+| Numbers you will report (thesis, paper, audit) | how the model is used (see below) | 30-60 s | on | 10%; nothing else running |
+| Footprint of a real-time service | 1 | 30 s | on | 10% |
+| Footprint of batch scoring | your job's batch size, e.g. 256 | 30 s | on | 10% |
+| Local run on a desktop (`run_local.py`) | any | any | any | 20-30% |
+
+For numbers you will report, run each configuration at least three times and check that the results
+agree. The *Reliable Measurements* card should be at 100% every time.
+
+### What each field does
+
+| Field | Default | How to choose |
+|---|---|---|
+| **Target Column** | none | The column with the true labels or values. Set it to get model quality and the INT8 quality check. Leave it empty only if the dataset has no labels. Load the config from the dataset to get a dropdown. |
+| **Task Type** | auto | Decides the quality metric (accuracy or R²). *auto* treats text and integer targets, and decimal targets with at most 20 distinct whole values, as classification. Set *regression* for an integer regression target, e.g. a price in whole euros. |
+| **Compare with INT8** | on | Measures a dynamically quantized copy next to the original. Turn it off to halve the run time when you only need the original model's footprint. |
+| **Warm-up Passes** | 3 | Passes before measuring starts, so one-off setup isn't counted. 3 is enough for most models; 5-10 for large ones. |
+| **Measured Passes** | 10 | Minimum number of measured passes. Usually the minimum time decides how many passes run, so only raise this for slow models where one pass takes more than a second. |
+| **Minimum Measurement Time** | 5 s | The most important setting for accuracy. Energy is sampled every 0.5 s, so 5 s gives about 10 samples per variant. Use 30-60 s for numbers you will report. The run takes about this long per variant, twice with INT8. |
+| **Batch Size** | 0 (whole dataset) | Rows per model call. Energy per inference depends strongly on it: per-call overhead is spread over more rows in larger batches. Match how the model will be used. 0 is the most efficient case and the easiest to compare, but it flatters a model that will serve single requests. |
+| **Contention Threshold** | 10% | Above this background CPU load, results are marked unreliable. Keep 10% in AISC. Raise it to 20-30% only for local runs on a desktop, where idle apps often use 10-25% of the CPU. |
+| **Tracking Mode** | process | *process* counts only the evaluation's share of the machine's power, which is what you want to compare models. *machine* counts everything, including idle power; use it only on a dedicated machine to measure a server's full footprint. |
+| **Country** | project setting, else LUX | Where the model will run. Sets the yearly average carbon intensity. Ignored when a carbon intensity is set. |
+| **Carbon Intensity Override** | none | Your grid's g CO2eq/kWh, if you know it better than the country average, e.g. from [Electricity Maps](https://app.electricitymaps.com). See [Getting accurate carbon numbers](#getting-accurate-carbon-numbers). |
+
+Country, carbon intensity, PUE and CPU power can also be set once for the whole project in the project
+settings. Values in the evaluation form override them.
 
 ## Combining with other plugins
 

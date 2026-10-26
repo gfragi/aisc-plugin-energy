@@ -106,8 +106,48 @@ def test_artifacts_uploaded(plugin, classification_sample):
     plugin._set_artifact_callback(lambda name, content: uploaded.update({name: content}))
     load(plugin, classification_sample)
     plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False})
-    assert set(uploaded) == {"energy_summary.csv", "energy_report.json"}
+    assert set(uploaded) == {"results_interpretation.md", "energy_summary.csv", "energy_report.json"}
     assert b"energy_uj_per_inference" in uploaded["energy_summary.csv"]
+
+
+def test_interpretation_explains_the_run(plugin, classification_sample):
+    uploaded = {}
+    plugin._set_artifact_callback(lambda name, content: uploaded.update({name: content}))
+    load(plugin, classification_sample)
+    plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "contention_threshold_pct": 100})
+    report = uploaded["results_interpretation.md"].decode()
+
+    assert report.startswith("# What these results mean")
+    assert "**Reliable.**" in report
+    assert "## Should you use INT8?" in report
+    assert "**Verdict:" in report
+    assert "Accuracy goes from" in report
+    assert "| fp32 |" in report and "| int8 |" in report
+    assert "## Settings used" in report
+    assert "| Target column | target |" in report
+    assert "| Contention threshold | 100% |" in report
+
+
+def test_interpretation_warns_when_contended():
+    from energy_footprint.carbon_intensity import ResolvedIntensity
+    from energy_footprint.interpretation import interpret
+    from energy_footprint.measurement import MeasurementResult
+    from energy_footprint.plugin import EvaluationOutput, VariantOutput
+
+    def result(variant, energy_kwh, background):
+        return MeasurementResult(
+            variant, 10, 100, 1.0, energy_kwh, energy_kwh, 0.0, 0.0, 1e-6, 50.0, "estimated-tdp", False, background
+        )
+
+    output = EvaluationOutput(
+        ResolvedIntensity(IntensitySource.COUNTRY_AVERAGE),
+        [VariantOutput(result("fp32", 1e-6, 29)), VariantOutput(result("int8", 2.6e-6, 3))],
+    )
+    report = interpret(output)
+    assert "**Not reliable.**" in report
+    assert "29% of the machine's CPU during fp32" in report
+    assert "160% more energy" in report
+    assert "**Provisional verdict (results not reliable): keep FP32.**" in report
 
 
 def test_third_party_notices_are_quiet(plugin, classification_sample, caplog):

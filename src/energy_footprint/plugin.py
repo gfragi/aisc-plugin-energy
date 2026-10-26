@@ -23,6 +23,7 @@ from pydantic import ValidationError
 from .carbon_intensity import ResolvedIntensity, resolve_intensity
 from .config_form import FORM_UI_SCHEMA, ConfigForm
 from .data_input_provider import DataFrameProvider
+from .interpretation import interpret
 from .measurement import MeasurementResult, TrackerSettings
 from .model_input_provider import OnnxModel, OnnxModelProvider
 from .quality import QualityResult
@@ -120,6 +121,8 @@ class VariantOutput:
 class EvaluationOutput:
     intensity: ResolvedIntensity
     variants: list[VariantOutput] = field(default_factory=list)
+    config: ConfigForm | None = None
+    settings: TrackerSettings | None = None
 
 
 @project_config(
@@ -177,6 +180,13 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         Runs the model over the test dataset while [CodeCarbon](https://codecarbon.io) tracks
         energy, and reports energy, CO2 emissions, latency and throughput per variant.
         With **Compare with INT8** a dynamically quantized copy of the model is measured too.
+
+        **What it means.** Open `results_interpretation.md` under *Artifacts*: it explains whether
+        the run is reliable, whether INT8 is worth it, and how to read each chart.
+
+        **Choosing the settings.** Each field below explains how to pick its value. For a quick check
+        the defaults are fine. For numbers you will report, set **Minimum Measurement Time** to 30-60 s
+        and **Batch Size** to how the model will be used (1 for real-time requests).
 
         **Measured or estimated.** Each result has a `measurement_mode` dimension.
         `measured-rapl` / `measured-*` come from hardware counters (Linux hosts started with
@@ -277,7 +287,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             except Exception:
                 self.logger.exception("INT8 quantization failed; only the original model is measured")
 
-        output = EvaluationOutput(intensity=intensity)
+        output = EvaluationOutput(intensity=intensity, config=config, settings=settings)
         for index, (variant, variant_model) in enumerate(variants):
             session = variant_model.session()
             feeds = build_feeds(session, features)
@@ -345,6 +355,9 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             return None
 
     def _upload_reports(self, output: EvaluationOutput) -> None:
+        # Markdown is rendered in the AISC artifacts section
+        self.upload_artifact("results_interpretation.md", interpret(output).encode())
+
         rows = []
         for v in output.variants:
             row = v.measurement.summary()
