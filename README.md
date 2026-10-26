@@ -88,10 +88,23 @@ because only this plugin sees the INT8 copy. For the **full model metrics** (pre
 calibration, …), also run the **Classification / Regression Performance** plugin on the same model and
 dataset.
 
-Run it in a **separate evaluation**. Plugins in one evaluation run in parallel on the same machine, and
-their CPU load skews energy and latency. The plugin measures this as **Background CPU Load** and marks
-every result with `contention = true` when other work used more than the *Contention Threshold*
-(default 10%) of the machine's CPU. A warning is also logged.
+Run it in a **separate evaluation**, and preferably when **no other evaluation is running**. Energy
+and latency are very sensitive to anything else using the CPU. Other plugins in the same evaluation run
+in parallel, and so do evaluations started at the same time. In one test, another evaluation running
+alongside turned a 14% INT8 energy saving into a −163% "loss".
+
+The plugin measures this as **Background CPU Load**. When it exceeds the *Contention Threshold*
+(default 10%) of the machine's CPU, the results page shows it in three places:
+
+- the **Reliable Measurements** card drops below 100% and turns amber or red;
+- the **Background CPU Load (%) - check first** chart, the first chart on the page, shows the load per
+  variant;
+- the **Error** column of the results table is ticked for each affected energy, emissions, latency
+  and throughput value, with the load that caused it. Affected values no longer appear as KPI cards
+  (AISC hides cards with errors), so an unreliable *Energy Savings vs FP32* is not shown as a headline.
+
+Results also carry the dimension `contention = true`, and a warning is logged. Model quality and
+carbon intensity don't depend on CPU load and are never marked.
 
 Inside AISC the plugin only sees the eval container's VM, so background load is normally low. When you
 run `scripts/run_local.py` natively on a desktop, idle desktop apps often use 10-25% of the CPU. In that

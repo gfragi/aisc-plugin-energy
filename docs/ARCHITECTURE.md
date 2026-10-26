@@ -153,8 +153,9 @@ In words:
      obtained ([section 5](#5-measured-or-estimated)), and measures CPU utilization from the
      process's CPU time.
    - It also measures the **whole machine's** CPU use over the same window. The difference is load
-     from other work. If it is above the contention threshold, the results are marked
-     `contention = true` and a warning is logged ([section 4.5](#45-running-next-to-other-plugins)).
+     from other work. If it is above the contention threshold, the affected results get an error,
+     are marked `contention = true`, and a warning is logged
+     ([section 4.5](#45-running-next-to-other-plugins)).
 6. **Score quality.** If a target is set, the model predicts once and accuracy or R² is calculated.
    This happens *outside* the measured part.
 7. **Upload the report files** and **export the metrics**.
@@ -184,12 +185,15 @@ variants, because they may complete different numbers of passes in the same time
 | Model Quality | — | higher | Accuracy or R² (only when a target is set) |
 | Energy Savings vs FP32 | percent | higher | (FP32 − INT8) energy per inference ÷ FP32 × 100 (INT8 only) |
 | Quality Delta vs FP32 | — | higher | INT8 quality − FP32 quality (INT8 only) |
+| Reliable Measurements | % (0-1) | higher | share of variants with background CPU load under the contention threshold. One value for the whole run, no `variant`. |
 
 **Why these units.** They are chosen so typical values land between about 0.1 and 1000, because
 the AISC results table rounds to three decimals and chart axes cut off long labels. For example, a
 small tabular model uses a few µJ and well under 1 ng CO2eq per inference. Percentages use the unit
 `percent` rather than `%`: the AISC KPI card treats `%` values of 1 or less as fractions and would
-show −25.3 as −2530%. The JSON and CSV reports keep CodeCarbon's own units (kWh, kg).
+show −25.3 as −2530%. *Reliable Measurements* is the exception: it is a 0-1 fraction with unit `%` on
+purpose, so the card shows it as a percentage and colours it green, amber or red. The JSON and CSV
+reports keep CodeCarbon's own units (kWh, kg).
 
 ### 4.2 Dimensions (attached to every metric value)
 
@@ -200,9 +204,13 @@ show −25.3 as −2530%. The JSON and CSV reports keep CodeCarbon's own units (
 | `intensity_source` | `user`, `electricity-maps-live`, `country-average` | Where the carbon intensity came from ([section 6](#6-carbon-intensity)) |
 | `contention` | `true`, `false` | Whether other work competed for the CPU during measurement ([section 4.5](#45-running-next-to-other-plugins)) |
 
+Metric values affected by contention also get an **error** text (the AISC table's Error column), e.g.
+"Unreliable: other work used 29% of the machine's CPU while measuring fp32 (threshold 10%)".
+
 ### 4.3 Charts
 
 - Bar charts with FP32 and INT8 side by side:
+  - background CPU load, shown first, with the contention threshold in its description;
   - energy per inference;
   - emissions per inference;
   - latency;
@@ -243,9 +251,25 @@ flowchart LR
     cpu -. "extra load<br/>skews energy + latency" .-> e
 ```
 
+The same applies to **other evaluations running at the same time**: they share the eval worker and
+the CPU. In one test, a parallel evaluation turned a 14% INT8 energy saving into −163%. This
+sensitivity shows that the plugin really responds to CPU load, but users can't see it unless they are
+told.
+
 To make this visible, the plugin compares the whole machine's CPU use with its own over the
 measurement window. The difference is reported as **Background CPU Load**. Above the contention
-threshold (default 10%), every result is marked `contention = true` and a warning is logged.
+threshold (default 10%):
+
+| Where | What the user sees |
+|---|---|
+| KPI cards | **Reliable Measurements** below 100%, amber or red |
+| First chart | **Background CPU Load (%) - check first**, per variant |
+| Results table | **Error** ticked on the affected energy, emissions, latency and throughput values (and on *Energy Savings vs FP32* if either variant was affected), with the load that caused it. AISC hides KPI cards with errors, so an unreliable savings figure is not shown as a headline. |
+| Dimensions | `contention = true` on that variant's values |
+| Log | a warning with the load and the threshold |
+
+Model quality, carbon intensity, CPU utilization and the background load itself are never marked,
+because they don't depend on other work.
 
 | Where it runs | What "machine" means | Typical idle background |
 |---|---|---|
@@ -345,8 +369,9 @@ install the plugin's dependencies. So numpy, pandas, onnxruntime, CodeCarbon and
 - **CPU-focused.** The plugin uses the CPU build of onnxruntime. GPU energy is only counted if
   CodeCarbon sees an NVIDIA GPU, and inference itself still runs on the CPU.
 - **Estimates on Docker Desktop.** See [section 5](#5-measured-or-estimated).
-- **Contention is detected, not prevented.** The plugin can't stop other work from running at the same
-  time; it only flags it ([section 4.5](#45-running-next-to-other-plugins)).
+- **Contention is detected, not prevented.** The plugin can't stop other work, such as other plugins
+  or other evaluations, from running at the same time. It only flags the results
+  ([section 4.5](#45-running-next-to-other-plugins)).
 - **Process tracking is approximate.** `process` mode splits machine power by the process's CPU
   share. Background load on the host still affects the results.
 - **Dynamic INT8 is not always faster.** For small models the per-call activation quantization can

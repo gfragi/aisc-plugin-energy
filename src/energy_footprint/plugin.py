@@ -71,7 +71,43 @@ METRICS: dict[str, tuple[str, MetricDirection, str]] = {
     "Model Quality": ("", MetricDirection.HIGHER_IS_BETTER, "Accuracy (classification) or R² (regression)"),
     "Energy Savings vs FP32": ("percent", MetricDirection.HIGHER_IS_BETTER, "Energy per inference saved by INT8"),
     "Quality Delta vs FP32": ("", MetricDirection.HIGHER_IS_BETTER, "INT8 quality minus FP32 quality"),
+    # Deliberately a 0-1 fraction with unit "%": the AISC KPI card then shows it as a percentage and
+    # colours it green (all reliable), amber or red, so users notice unreliable runs at a glance.
+    "Reliable Measurements": (
+        "%",
+        MetricDirection.HIGHER_IS_BETTER,
+        "Share of variants measured while other work stayed under the contention threshold",
+    ),
 }
+
+# Metrics skewed when other work competes for the CPU; they get an error when a variant was contended
+CONTENTION_SENSITIVE = {
+    "Energy Consumed",
+    "Energy per Inference",
+    "CPU Energy",
+    "RAM Energy",
+    "GPU Energy",
+    "CO2 Emissions",
+    "Emissions per Inference",
+    "Mean Latency",
+    "P95 Latency",
+    "Throughput",
+    "Average Power",
+    "Energy Savings vs FP32",
+}
+
+
+def contention_error(*measurements: MeasurementResult) -> str | None:
+    """Error text for metrics computed from contended measurements, or None when all are reliable."""
+    contended = [m for m in measurements if m.contention]
+    if not contended:
+        return None
+    worst = max(contended, key=lambda m: m.background_cpu_pct)
+    return (
+        f"Unreliable: other work used {worst.background_cpu_pct:.0f}% of the machine's CPU while measuring "
+        f"{worst.variant} (threshold {worst.contention_threshold_pct:.0f}%). "
+        "Re-run when no other evaluation or plugin is running."
+    )
 
 
 @dataclass(slots=True)
@@ -149,11 +185,17 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         and the CPU's rated power. Set the project's CPU power setting to your chip's
         wattage for a better estimate. Comparisons between variants stay meaningful either way.
 
-        **Run it on its own for clean numbers.** Plugins in the same evaluation run in parallel
-        on the same machine, so their CPU load skews energy and latency. The plugin measures this
-        as *Background CPU Load*, and marks results with `contention = true` when other work used
-        more than the *Contention Threshold* (default 10%) of the
-        machine's CPU. For full model metrics (precision, recall, F1, …),
+        **Run it on its own for clean numbers.** Energy and latency are sensitive to anything else
+        using the CPU: other plugins in the same evaluation (they run in parallel), **other
+        evaluations running at the same time**, or other work on the host. The plugin measures
+        this as *Background CPU Load*. When it exceeds the *Contention Threshold* (default 10%):
+        - the affected energy, emissions, latency and throughput results are marked in the
+          **Error** column of the results table, with the load that caused it;
+        - the *Reliable Measurements* card drops below 100% and turns amber or red;
+        - results carry the dimension `contention = true`.
+
+        Check the *Background CPU Load* chart first. If it is above the threshold, re-run the
+        evaluation when nothing else is running. For full model metrics (precision, recall, F1, …),
         add the Classification or Regression Performance plugin in a **separate** evaluation.
 
         **Carbon intensity** (`intensity_source` dimension), first available wins:
@@ -276,8 +318,8 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             if measurement.contention:
                 self.logger.warning(
                     "%s: other work used %.0f%% of the machine's CPU during measurement (threshold %.0f%%), "
-                    "so energy and latency are skewed. Other plugins in the same evaluation run in parallel; for clean numbers run "
-                    "this plugin in its own evaluation.",
+                    "so energy and latency are skewed and marked unreliable. Other plugins in the same evaluation and other "
+                    "evaluations run in parallel; for clean numbers run this plugin on its own when nothing else is running.",
                     variant,
                     measurement.background_cpu_pct,
                     measurement.contention_threshold_pct,
@@ -339,8 +381,17 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
     def export_metrics(self, evaluation_output: EvaluationOutput) -> list[Measure]:
         results: list[Measure] = []
 
-        def add(name: str, score: float, variant: str, m: MeasurementResult, description: str | None = None) -> None:
+        def add(
+            name: str,
+            score: float,
+            variant: str,
+            m: MeasurementResult,
+            description: str | None = None,
+            error: str | None = None,
+        ) -> None:
             unit, direction, default_description = METRICS[name]
+            if error is None and name in CONTENTION_SENSITIVE:
+                error = contention_error(m)
             results.append(
                 Measure(
                     name=name,
@@ -348,6 +399,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                     unit=unit or None,
                     direction=direction,
                     description=description or default_description,
+                    error=error,
                     dimensions={
                         "variant": variant,
                         "measurement_mode": m.measurement_mode,
@@ -386,7 +438,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                 savings = (
                     (base.energy_uj_per_inference - m.energy_uj_per_inference) / base.energy_uj_per_inference * 100
                 )
-                add("Energy Savings vs FP32", savings, m.variant, m)
+                add("Energy Savings vs FP32", savings, m.variant, m, error=contention_error(base, m))
             if v.quality is not None and baseline.quality is not None:
                 add(
                     "Quality Delta vs FP32",
@@ -395,6 +447,29 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                     m,
                     description=v.quality.metric,
                 )
+
+        measurements = [v.measurement for v in evaluation_output.variants]
+        if measurements:
+            reliable = sum(not m.contention for m in measurements) / len(measurements)
+            worst = max(measurements, key=lambda m: m.background_cpu_pct)
+            results.append(
+                Measure(
+                    name="Reliable Measurements",
+                    score=reliable,
+                    unit=METRICS["Reliable Measurements"][0],
+                    direction=METRICS["Reliable Measurements"][1],
+                    description=(
+                        f"{sum(not m.contention for m in measurements)} of {len(measurements)} variants measured "
+                        f"with background CPU load under {worst.contention_threshold_pct:.0f}% "
+                        f"(highest: {worst.background_cpu_pct:.0f}% during {worst.variant})"
+                    ),
+                    # No variant: it summarises all variants, and a single row makes it a KPI card in AISC
+                    dimensions={
+                        "intensity_source": evaluation_output.intensity.source.value,
+                        "contention": reliable < 1,
+                    },
+                )
+            )
 
         return results
 
@@ -408,17 +483,25 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                 group_by_dimensions=["variant"],
             )
 
+        try:
+            config = self.validate_config_form_data(config_data)
+        except ValidationError:
+            config = None
+        threshold = config.contention_threshold_pct if config is not None else ConfigForm().contention_threshold_pct
+
         visualizations = [
+            bars(
+                ["Background CPU Load"],
+                "Background CPU Load (%) - check first",
+                f"Other work's share of the machine's CPU while measuring. Above {threshold:.0f}% the energy "
+                "and latency results are unreliable: re-run when no other evaluation or plugin is running.",
+            ),
             bars(["Energy per Inference"], "Energy per Inference (µJ)", "Lower is better"),
             bars(["Emissions per Inference"], "Emissions per Inference (ng CO2eq)", "Lower is better"),
             bars(["Mean Latency", "P95 Latency"], "Latency per Batch (ms)", "Lower is better"),
             bars(["Throughput"], "Throughput (rows/s)", "Higher is better"),
         ]
 
-        try:
-            config = self.validate_config_form_data(config_data)
-        except ValidationError:
-            config = None
         if config is not None and config.target_feature:
             visualizations.append(bars(["Model Quality"], "Model Quality", "Accuracy or R², higher is better"))
         if config is not None and config.compare_int8:

@@ -40,7 +40,7 @@ def test_evaluate_classification_with_int8(plugin, classification_sample):
     measures = plugin.export_metrics(output)
 
     assert {m.name for m in measures} <= set(plugin.get_metrics())
-    assert {m.dimensions["variant"] for m in measures} == {"fp32", "int8"}
+    assert {m.dimensions.get("variant") for m in measures} == {"fp32", "int8", None}
 
     for variant in ("fp32", "int8"):
         energy = by_name(measures, "Energy Consumed", variant)[0]
@@ -65,7 +65,7 @@ def test_evaluate_regression_without_int8(plugin, regression_sample):
     output = plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False})
     measures = plugin.export_metrics(output)
 
-    assert {m.dimensions["variant"] for m in measures} == {"fp32"}
+    assert {m.dimensions.get("variant") for m in measures} == {"fp32", None}
     assert by_name(measures, "Model Quality")[0].description == "R²"
     assert not by_name(measures, "Energy Savings vs FP32")
 
@@ -151,6 +151,14 @@ def test_contention_flagged_under_background_load(plugin, classification_sample)
     assert all(m.dimensions["contention"] is True for m in measures)
     assert by_name(measures, "Background CPU Load")[0].score == pytest.approx(measurement.background_cpu_pct)
 
+    # Users see it in the results table's Error column and on the KPI card
+    errors = {m.name: m.error for m in measures}
+    assert errors["Energy per Inference"].startswith("Unreliable: other work used")
+    assert errors["Mean Latency"] == errors["Energy per Inference"]
+    assert errors["Model Quality"] is None
+    assert errors["Background CPU Load"] is None
+    assert by_name(measures, "Reliable Measurements")[0].score == 0.0
+
 
 def test_contention_threshold_is_configurable(plugin, classification_sample):
     load(plugin, classification_sample)
@@ -159,6 +167,21 @@ def test_contention_threshold_is_configurable(plugin, classification_sample):
     # Background load can never exceed 100% of the machine, so nothing is flagged
     assert measurement.contention_threshold_pct == 100
     assert not measurement.contention
+    measures = plugin.export_metrics(plugin.evaluate(config))
+    assert all(m.error is None for m in measures)
+    assert by_name(measures, "Reliable Measurements")[0].score == 1.0
+
+
+def test_energy_savings_unreliable_when_either_variant_contended():
+    from energy_footprint.measurement import MeasurementResult
+    from energy_footprint.plugin import contention_error
+
+    def result(variant, background):
+        return MeasurementResult(variant, 1, 1, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 50.0, "estimated-tdp", False, background)
+
+    assert contention_error(result("fp32", 2), result("int8", 3)) is None
+    error = contention_error(result("fp32", 29), result("int8", 3))
+    assert "29%" in error and "fp32" in error
 
 
 def test_visualizations_reference_known_metrics(plugin):

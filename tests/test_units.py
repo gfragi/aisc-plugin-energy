@@ -95,4 +95,6 @@ def test_units_avoid_aisc_percent_heuristic():
     # value of -25.3 would show as -2530%. Percentages must use the "percent" unit instead.
     from energy_footprint.plugin import METRICS
 
-    assert not [name for name, (unit, _, _) in METRICS.items() if "%" in unit]
+    # Except fractions between 0 and 1, which the card shows as a coloured percentage on purpose
+    fractions = {"Reliable Measurements"}
+    assert not [name for name, (unit, _, _) in METRICS.items() if "%" in unit and name not in fractions]

@@ -54,7 +54,8 @@ def main() -> None:
     measures = plugin.export_metrics(output)
     (args.out / "measures.json").write_text(json.dumps([m.model_dump(mode="json") for m in measures], indent=2))
 
-    variants = list(dict.fromkeys(m.dimensions["variant"] for m in measures))
+    per_variant = [m for m in measures if "variant" in m.dimensions]
+    variants = list(dict.fromkeys(m.dimensions["variant"] for m in per_variant))
     first = measures[0].dimensions
     print(
         f"\nmeasurement_mode={first['measurement_mode']}  intensity_source={first['intensity_source']}  "
@@ -63,12 +64,21 @@ def main() -> None:
     print(f"\n{'Metric':<30}{'Unit':<14}" + "".join(f"{v:>16}" for v in variants))
     print("-" * (44 + 16 * len(variants)))
     for name in plugin.get_metrics():
-        row = {m.dimensions["variant"]: m for m in measures if m.name == name}
+        row = {m.dimensions["variant"]: m for m in per_variant if m.name == name}
         if not row:
             continue
         unit = next(iter(row.values())).unit or next(iter(row.values())).description or ""
         cells = "".join(f"{row[v].score:>16.6g}" if v in row else f"{'':>16}" for v in variants)
         print(f"{name:<30}{unit:<14}{cells}")
+
+    for m in measures:
+        if "variant" not in m.dimensions:
+            print(f"\n{m.name}: {m.score:.0%} ({m.description})")
+    errors = list(dict.fromkeys(m.error for m in measures if m.error))
+    if errors:
+        print(f"\n{sum(bool(m.error) for m in measures)} results are marked unreliable:")
+        for error in errors:
+            print(f"  - {error}")
     print(f"\nFiles written to {args.out.resolve()}")
 
 
