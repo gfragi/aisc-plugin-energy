@@ -85,6 +85,12 @@ also has a description in the form, and the report lists the values each run use
 
 ### 2.3 Project settings (set once per project, all optional)
 
+AISC doesn't let plugins add help text to these, so each label says it is optional and which value
+type to create. They appear as dropdowns under *Project Configuration* on the plugin's config page.
+A dropdown lists only the project's values of the matching category and type, created under
+**Settings → Configuration data → Variables / Secrets → Add config**. The plugin description explains
+this flow ("How to fill in this page").
+
 | Key | Kind | Used for |
 |---|---|---|
 | `energy_country_iso_code` | variable | Country used for the country-average carbon intensity. Default `LUX`. |

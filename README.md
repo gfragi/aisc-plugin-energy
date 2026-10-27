@@ -75,7 +75,12 @@ Don't use a symlink: Docker doesn't follow links that point outside the mounted 
 Then start AISC and, in the webapp:
 
 1. Enable **Inference Energy & Carbon Footprint** (package `energy-footprint`) on a project.
-2. Optionally, open the project settings and set your country or carbon intensity (see below).
+2. Optionally, set project-wide values such as your country or carbon intensity. On the plugin's
+   config page these appear under **Project Configuration** as dropdowns, which stay empty until the
+   project has a value: create one under **Settings → Configuration data → Variables** (or
+   **Secrets** for the API token) → **Add config**, with the value type the dropdown label asks for
+   (*String* or *Number*). Then pick it in the dropdown. Leaving them all empty is fine; the defaults
+   are used.
 3. Create an evaluation and attach the **ONNX model** and the **test dataset**. In the config form,
    load the config from the dataset; this fills the target-column dropdown.
 4. Run it. Results show as bar charts (FP32 vs INT8) and a table. The report files

@@ -1,7 +1,7 @@
 import enum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TaskType(str, enum.Enum):
@@ -30,6 +30,9 @@ FORM_UI_SCHEMA: dict[str, dict[str, Any]] = {
 
 
 class ConfigForm(BaseModel):
+    # Shown as the form heading in AISC (the class name otherwise)
+    model_config = ConfigDict(title="Evaluation Settings")
+
     target_feature: str | None = Field(
         default=None,
         title="Target Column",

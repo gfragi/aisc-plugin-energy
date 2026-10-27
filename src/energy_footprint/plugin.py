@@ -125,46 +125,56 @@ class EvaluationOutput:
     settings: TrackerSettings | None = None
 
 
+# Labels are all AISC shows next to each project setting dropdown, so they say what to create.
+# AISC lists the definitions bottom-up: the most common settings are at the bottom.
 @project_config(
-    COUNTRY_SETTING,
-    "Country for carbon intensity (ISO alpha-3, e.g. LUX)",
+    TOKEN_SECRET,
+    "Electricity Maps API token for live intensity: optional, a Secret",
+    ConfigCategory.SECRETS,
+    ConfigValueType.STRING,
+    required=False,
+)
+@project_config(
+    ZONE_SETTING,
+    "Electricity Maps zone for live intensity: optional, a String such as GR",
     ConfigCategory.VARIABLES,
     ConfigValueType.STRING,
     required=False,
 )
 @project_config(
     REGION_SETTING,
-    "Region for carbon intensity (USA, Canada and Nordic countries only)",
+    "Region within the country (USA, Canada, Nordics only): optional, a String",
     ConfigCategory.VARIABLES,
     ConfigValueType.STRING,
+    required=False,
+)
+@project_config(
+    CPU_POWER_SETTING,
+    "CPU power in watts, improves estimates without hardware meters: optional, a Number",
+    ConfigCategory.VARIABLES,
+    ConfigValueType.NUMBER,
+    required=False,
+)
+@project_config(
+    PUE_SETTING,
+    "Data-centre PUE (default 1.0): optional, a Number such as 1.4",
+    ConfigCategory.VARIABLES,
+    ConfigValueType.NUMBER,
     required=False,
 )
 @project_config(
     INTENSITY_SETTING,
-    "Grid carbon intensity (gCO2eq/kWh)",
+    "Grid carbon intensity in gCO2eq/kWh: optional, a Number",
     ConfigCategory.VARIABLES,
     ConfigValueType.NUMBER,
     required=False,
 )
 @project_config(
-    PUE_SETTING, "Data centre PUE (default 1.0)", ConfigCategory.VARIABLES, ConfigValueType.NUMBER, required=False
-)
-@project_config(
-    CPU_POWER_SETTING,
-    "CPU power (W) for estimates without hardware meters",
-    ConfigCategory.VARIABLES,
-    ConfigValueType.NUMBER,
-    required=False,
-)
-@project_config(
-    ZONE_SETTING,
-    "Electricity Maps zone (e.g. LU, GR, DE)",
+    COUNTRY_SETTING,
+    "Country for carbon intensity (default LUX): optional, a String such as GRC",
     ConfigCategory.VARIABLES,
     ConfigValueType.STRING,
     required=False,
-)
-@project_config(
-    TOKEN_SECRET, "Electricity Maps API token", ConfigCategory.SECRETS, ConfigValueType.STRING, required=False
 )
 @evaluation_input(
     name=MODEL_INPUT, label="Model (ONNX)", input_provider_class=OnnxModelProvider, input_type=InputType.MODEL
@@ -181,12 +191,34 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         energy, and reports energy, CO2 emissions, latency and throughput per variant.
         With **Compare with INT8** a dynamically quantized copy of the model is measured too.
 
+        **How to fill in this page**
+
+        1. **Dataset** (top): pick the test dataset. The plugin reads its columns, so *Target
+           Column* below becomes a dropdown.
+        2. **Project Configuration**: *optional, leave every dropdown empty to use the defaults*
+           (country average for LUX, PUE 1.0). These values are not typed here; they are stored
+           once in the project and shared by all its evaluations. To add one:
+           **Settings** (left menu) → *Configuration data* → **Variables** (or **Secrets** for the
+           API token) → **Add config**. Give it a name, choose the value type the label asks for
+           (*String* or *Number*), enter the value and save. Then pick it in the dropdown here.
+           An empty dropdown means the project has no value of that type yet.
+        3. **Evaluation Settings**: settings for this plugin's evaluations. Each field explains how
+           to choose its value. For a quick check the defaults are fine. For numbers you will report,
+           set *Minimum Measurement Time* to 30-60 s and *Batch Size* to how the model will be used
+           (1 for real-time requests). *Country* and *Carbon Intensity Override* here take
+           precedence over the project values.
+
+        | Project setting | Type | Set it when | Example |
+        |---|---|---|---|
+        | Country | String | the model runs outside Luxembourg | `GRC` |
+        | Grid carbon intensity | Number | you know your grid's or supplier's gCO2eq/kWh | `250` |
+        | PUE | Number | it runs in a data centre (facility power ÷ IT power) | `1.4` |
+        | CPU power | Number | energy is *estimated* and you know your CPU's power draw in watts | `28` |
+        | Region | String | the country is the USA, Canada or a Nordic country | `california` |
+        | Electricity Maps zone + token | String + Secret | you want live intensity and the sandbox has internet | `GR` |
+
         **What it means.** Open `results_interpretation.md` under *Artifacts*: it explains whether
         the run is reliable, whether INT8 is worth it, and how to read each chart.
-
-        **Choosing the settings.** Each field below explains how to pick its value. For a quick check
-        the defaults are fine. For numbers you will report, set **Minimum Measurement Time** to 30-60 s
-        and **Batch Size** to how the model will be used (1 for real-time requests).
 
         **Measured or estimated.** Each result has a `measurement_mode` dimension.
         `measured-rapl` / `measured-*` come from hardware counters (Linux hosts started with
