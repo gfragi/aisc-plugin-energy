@@ -45,6 +45,31 @@ report files and `measures.json` are written to `output/`. Options:
 You can use your own model and data. The model must be a tabular ONNX model that takes either one 2-D
 input with all feature columns, or one input per column (matched to columns by name).
 
+### Demo
+
+```bash
+uv run python scripts/demo.py              # about 30 s; add --seconds 10 for steadier numbers
+```
+
+It builds a sample model and dataset in memory and runs the plugin in three stages:
+
+1. **Clean comparison.** FP32 vs INT8 energy per inference, latency, throughput and quality, and the
+   plugin's verdict.
+2. **The same run under background load.** Busy processes on all cores but one simulate another
+   evaluation running in parallel. The numbers change, the results are marked unreliable, and the
+   verdict becomes provisional. Skip it with `--skip-contention`.
+3. **Carbon intensity.** The same model's emissions with the Luxembourg and Greek country averages,
+   and with `--live` the live Electricity Maps value:
+
+   ```bash
+   export ELECTRICITY_MAPS_API_TOKEN=...   # your Electricity Maps API key
+   export ELECTRICITY_MAPS_ZONE=GR
+   uv run python scripts/demo.py --live
+   ```
+
+The demo uses a 30% contention threshold, because a native run sees the whole desktop's idle load;
+AISC uses 10%. The reports of stages 1 and 2 are written to `output/demo/`.
+
 ## Using it in AISC
 
 The platform loads plugins from its plugin folder (`PLUGIN_PATH`, `./def_plugins/` by default), which is
@@ -182,6 +207,15 @@ Emissions = energy × the carbon intensity of your electricity. The plugin uses 
    lookup fails, the plugin falls back to option 3.
 3. **Country average** (`country-average`). CodeCarbon's yearly average for `energy_country_iso_code`
    (default `LUX`). Works offline.
+
+**Live values inside AISC.** The eval worker container can reach the internet in the local stack:
+a request from it to Electricity Maps gets an answer (401 without a token). Plugins run inside that
+container, so live values work once the project has the `electricity_maps_api_token` **Secret** and
+the `electricity_maps_zone` **Variable** selected on the plugin's config page. Check the
+`intensity_source` dimension or `results_interpretation.md`: it says `electricity-maps-live` when it
+worked. If the lookup fails, for example with a wrong token, no internet, or an unknown zone, the plugin
+logs a warning and falls back to the country average. Deployments that block outgoing traffic need
+the user value or the country average instead.
 
 Other project settings: `energy_region`, `energy_pue` (data-centre overhead, default 1.0) and
 `energy_cpu_power_watts` (see below). All are optional.

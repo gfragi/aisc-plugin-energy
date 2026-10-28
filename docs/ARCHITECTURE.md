@@ -361,6 +361,7 @@ src/energy_footprint/
 scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
 ├── run_local.py             runs the plugin like the eval worker and prints a results table
+├── demo.py                  three-stage demo: clean FP32 vs INT8, under CPU load, carbon intensity sources
 └── check_power_meters.py    shows which power meters are visible (stdlib only; run in the eval worker)
 deploy/
 ├── docker-compose.energy.yml      AISC override: expose CPU energy counters (RAPL) on Linux hosts

@@ -98,3 +98,13 @@ def test_units_avoid_aisc_percent_heuristic():
     # Except fractions between 0 and 1, which the card shows as a coloured percentage on purpose
     fractions = {"Reliable Measurements"}
     assert not [name for name, (unit, _, _) in METRICS.items() if "%" in unit and name not in fractions]
+
+
+def test_demo_runs_one_config(classification_sample):
+    from conftest import FAST_CONFIG
+    from demo import run_plugin, verdict
+
+    model, dataset = classification_sample
+    measures, report = run_plugin(model, dataset, {**FAST_CONFIG, "target_feature": "target"})
+    assert {m.name for m in measures} >= {"Energy Savings vs FP32", "Reliable Measurements"}
+    assert "erdict" in verdict(report)
