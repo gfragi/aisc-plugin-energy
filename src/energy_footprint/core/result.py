@@ -1,0 +1,116 @@
+"""Results of a measurement, and the outputs of an evaluation that compares variants."""
+
+import statistics
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from .carbon import ResolvedIntensity
+from .quality import QualityResult
+
+if TYPE_CHECKING:
+    from .measure import TrackerSettings
+
+KWH_TO_UJ = 3.6e12  # 1 kWh = 3.6 MJ
+KG_TO_NG = 1e12
+# Default: other work using more than this share of the machine's CPU capacity skews energy and latency
+CONTENTION_THRESHOLD_PCT = 10.0
+
+
+@dataclass(slots=True)
+class MeasurementResult:
+    variant: str
+    passes: int
+    rows: int
+    duration_s: float
+    energy_kwh: float
+    cpu_energy_kwh: float
+    ram_energy_kwh: float
+    gpu_energy_kwh: float
+    emissions_kg: float
+    cpu_utilization_pct: float
+    measurement_mode: str
+    gpu_tracked: bool
+    background_cpu_pct: float = 0.0
+    contention_threshold_pct: float = CONTENTION_THRESHOLD_PCT
+    batch_latencies_s: list[float] = field(default_factory=list, repr=False)
+    hardware: dict[str, Any] = field(default_factory=dict)
+    # Functional units done (inferences for ONNX); None = passes x rows. Not part of the reports.
+    units: int | None = None
+    unit: str = "inference"
+
+    @property
+    def contention(self) -> bool:
+        """Whether other work competed for the CPU during measurement (e.g. other plugins in the evaluation)."""
+        return self.background_cpu_pct > self.contention_threshold_pct
+
+    @property
+    def inferences(self) -> int:
+        """Functional units done; the name stays "inferences" because it is part of the AISC reports."""
+        return self.units if self.units is not None else self.passes * self.rows
+
+    @property
+    def energy_uj_per_inference(self) -> float:
+        return self.energy_kwh * KWH_TO_UJ / self.inferences if self.inferences else 0.0
+
+    @property
+    def emissions_ng_per_inference(self) -> float:
+        return self.emissions_kg * KG_TO_NG / self.inferences if self.inferences else 0.0
+
+    @property
+    def average_power_w(self) -> float:
+        return self.energy_kwh * 3_600_000 / self.duration_s if self.duration_s > 0 else 0.0
+
+    @property
+    def carbon_intensity_g_per_kwh(self) -> float:
+        return self.emissions_kg * 1000 / self.energy_kwh if self.energy_kwh > 0 else 0.0
+
+    @property
+    def mean_latency_ms(self) -> float:
+        return statistics.fmean(self.batch_latencies_s) * 1000 if self.batch_latencies_s else 0.0
+
+    @property
+    def p95_latency_ms(self) -> float:
+        if not self.batch_latencies_s:
+            return 0.0
+        if len(self.batch_latencies_s) == 1:
+            return self.batch_latencies_s[0] * 1000
+        return statistics.quantiles(self.batch_latencies_s, n=20, method="inclusive")[-1] * 1000
+
+    @property
+    def throughput(self) -> float:
+        busy = sum(self.batch_latencies_s)
+        return self.inferences / busy if busy > 0 else 0.0
+
+    def summary(self) -> dict[str, Any]:
+        data = asdict(self)
+        data.pop("batch_latencies_s")
+        # Kept out of the reports, whose keys are part of the AISC contract
+        data.pop("units")
+        data.pop("unit")
+        data.update(
+            inferences=self.inferences,
+            energy_uj_per_inference=self.energy_uj_per_inference,
+            emissions_ng_per_inference=self.emissions_ng_per_inference,
+            average_power_w=self.average_power_w,
+            carbon_intensity_g_per_kwh=self.carbon_intensity_g_per_kwh,
+            mean_latency_ms=self.mean_latency_ms,
+            p95_latency_ms=self.p95_latency_ms,
+            throughput=self.throughput,
+            contention=self.contention,
+        )
+        return data
+
+
+@dataclass(slots=True)
+class VariantOutput:
+    measurement: MeasurementResult
+    quality: QualityResult | None = None
+
+
+@dataclass(slots=True)
+class EvaluationOutput:
+    intensity: ResolvedIntensity
+    variants: list[VariantOutput] = field(default_factory=list)
+    # The run's settings, read by attribute in the reports (the AISC ConfigForm, or similar)
+    config: Any = None
+    settings: "TrackerSettings | None" = None

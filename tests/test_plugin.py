@@ -252,3 +252,14 @@ def test_mismatched_model_and_dataset_explains_the_problem(plugin, classificatio
     assert "don't match" in message
     assert "expects 12 features" in message
     assert "has 8 feature columns (feature_0, feature_1, feature_2, feature_3, feature_4, … feature_7" in message
+
+
+def test_units_counted_per_row_with_uneven_batches(plugin, classification_sample):
+    load(plugin, classification_sample)
+    # 500 rows in batches of 64: the last batch is smaller
+    output = plugin.evaluate({**FAST_CONFIG, "target_feature": "target", "compare_int8": False, "batch_size": 64})
+    m = output.variants[0].measurement
+    assert m.rows == 500
+    assert m.units == m.passes * m.rows
+    assert m.inferences == m.units
+    assert m.unit == "inference"

@@ -2,7 +2,6 @@ import copy
 import csv
 import io
 import json
-from dataclasses import dataclass, field
 
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
@@ -20,13 +19,13 @@ from aisc_plugin_interface import (
 )
 from pydantic import ValidationError
 
-from .carbon_intensity import ResolvedIntensity, resolve_intensity
+from .carbon_intensity import resolve_intensity
 from .config_form import FORM_UI_SCHEMA, ConfigForm
+from .core.result import EvaluationOutput, VariantOutput
 from .data_input_provider import DataFrameProvider
 from .interpretation import interpret
 from .measurement import MeasurementResult, TrackerSettings
 from .model_input_provider import OnnxModel, OnnxModelProvider
-from .quality import QualityResult
 
 MODEL_INPUT = "model"
 DATASET_INPUT = "test-dataset"
@@ -109,20 +108,6 @@ def contention_error(*measurements: MeasurementResult) -> str | None:
         f"{worst.variant} (threshold {worst.contention_threshold_pct:.0f}%). "
         "Re-run when no other evaluation or plugin is running."
     )
-
-
-@dataclass(slots=True)
-class VariantOutput:
-    measurement: MeasurementResult
-    quality: QualityResult | None = None
-
-
-@dataclass(slots=True)
-class EvaluationOutput:
-    intensity: ResolvedIntensity
-    variants: list[VariantOutput] = field(default_factory=list)
-    config: ConfigForm | None = None
-    settings: TrackerSettings | None = None
 
 
 # Labels are all AISC shows next to each project setting dropdown, so they say what to create.
