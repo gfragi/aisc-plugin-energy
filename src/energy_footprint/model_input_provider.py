@@ -1,14 +1,10 @@
-from aisc_plugin_interface import BaseInputProvider
+"""Moved to `energy_footprint.frontends.aisc_inputs`; this name stays importable until the end of step 2.
 
-from .adapters.onnx_tabular import OnnxModel, quantize_int8
+The old module name points to the moved module itself, so patches here reach the real code.
+"""
 
-__all__ = ["OnnxModel", "OnnxModelProvider", "quantize_int8"]
+import importlib
+import sys
 
-
-class OnnxModelProvider(BaseInputProvider):
-    def _read_data(self, file_content: bytes) -> OnnxModel:
-        from onnxruntime import InferenceSession
-
-        # Fail early on invalid models instead of during measurement
-        InferenceSession(file_content)
-        return OnnxModel(content=file_content)
+_moved = importlib.import_module("energy_footprint.frontends.aisc_inputs")
+sys.modules[__name__] = _moved

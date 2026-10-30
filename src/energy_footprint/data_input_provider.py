@@ -1,22 +1,10 @@
-import io
-from typing import TYPE_CHECKING
+"""Moved to `energy_footprint.frontends.aisc_inputs`; this name stays importable until the end of step 2.
 
-from aisc_plugin_interface import BaseInputProvider
+The old module name points to the moved module itself, so patches here reach the real code.
+"""
 
-if TYPE_CHECKING:
-    import pandas as pd
+import importlib
+import sys
 
-
-class DataFrameProvider(BaseInputProvider):
-    def _read_data(self, file_content: bytes) -> "pd.DataFrame":
-        import pandas as pd
-
-        file_stream = io.BytesIO(file_content)
-        try:
-            return pd.read_parquet(file_stream)
-        except Exception:  # noqa: BLE001 - any Parquet failure means "try CSV"
-            file_stream.seek(0)
-            try:
-                return pd.read_csv(file_stream)
-            except Exception as e:
-                raise ValueError("File is neither a valid Parquet nor CSV.") from e
+_moved = importlib.import_module("energy_footprint.frontends.aisc_inputs")
+sys.modules[__name__] = _moved
