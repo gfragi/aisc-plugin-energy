@@ -97,3 +97,10 @@ def test_boundary_check_catches(source, expected):
 )
 def test_boundary_check_allows(source):
     assert violations(source) == []
+
+
+def test_core_public_names_resolve():
+    from energy_footprint import core
+
+    assert all(getattr(core, name) is not None for name in core.__all__)
+    assert {"measure", "Workload", "Variant", "MeasurementResult", "interpret"} <= set(core.__all__)

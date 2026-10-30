@@ -41,6 +41,15 @@ class Workload(Protocol):
         """Do the work for one batch and return the number of units completed."""
 
 
+class Variant(Protocol):
+    """One of the things being compared, e.g. "fp32" and "int8", or two batch sizes."""
+
+    name: str
+
+    def build(self) -> Workload:
+        """Create the workload; runs before measuring, so its cost is not measured."""
+
+
 @dataclass(frozen=True, slots=True)
 class TrackerSettings:
     country_iso_code: str
