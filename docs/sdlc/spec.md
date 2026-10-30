@@ -28,19 +28,25 @@ src/energy_footprint/
 ```python
 from typing import Any, Iterable, Protocol
 
+
 class Workload(Protocol):
-    unit: str                               # "inference", "enrolment", "search", "token"
-    def prepare(self) -> None: ...          # load model, warm caches; not measured
+    unit: str  # "inference", "enrolment", "search", "token"
+
+    def prepare(self) -> None: ...  # load model, warm caches; not measured
     def batches(self) -> Iterable[Any]: ...
-    def run(self, batch: Any) -> int: ...   # do the work, return units completed
+    def run(self, batch: Any) -> int: ...  # do the work, return units completed
+
 
 class Variant(Protocol):
-    name: str                               # "fp32", "int8", "gallery=10k", "tabpfn"
+    name: str  # "fp32", "int8", "gallery=10k", "tabpfn"
+
     def build(self) -> Workload: ...
 
+
 class QualityMetric(Protocol):
-    name: str                               # "Accuracy", "R²", "FNMR@FMR=1e-4", "Rank-1"
-    def score(self, workload: Workload) -> float: ...   # outside the measured window
+    name: str  # "Accuracy", "R²", "FNMR@FMR=1e-4", "Rank-1"
+
+    def score(self, workload: Workload) -> float: ...  # outside the measured window
 ```
 
 `measure()` keeps today's method unchanged: warm-up outside the tracker; repeat until both

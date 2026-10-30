@@ -1,0 +1,1154 @@
+{
+  "classification_int8": {
+    "measures": [
+      {
+        "name": "Average Power",
+        "variant": "fp32",
+        "unit": "W",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Average Power",
+        "variant": "int8",
+        "unit": "W",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Background CPU Load",
+        "variant": "fp32",
+        "unit": "percent",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Background CPU Load",
+        "variant": "int8",
+        "unit": "percent",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CO2 Emissions",
+        "variant": "fp32",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CO2 Emissions",
+        "variant": "int8",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Energy",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Energy",
+        "variant": "int8",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Utilization",
+        "variant": "fp32",
+        "unit": "percent",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Utilization",
+        "variant": "int8",
+        "unit": "percent",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "fp32",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "int8",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Inference",
+        "variant": "fp32",
+        "unit": "ng CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Inference",
+        "variant": "int8",
+        "unit": "ng CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "int8",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Savings vs FP32",
+        "variant": "int8",
+        "unit": "percent",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Inference",
+        "variant": "fp32",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Inference",
+        "variant": "int8",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "fp32",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "int8",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Model Quality",
+        "variant": "fp32",
+        "unit": null,
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Model Quality",
+        "variant": "int8",
+        "unit": null,
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "fp32",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "int8",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Quality Delta vs FP32",
+        "variant": "int8",
+        "unit": null,
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "RAM Energy",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "RAM Energy",
+        "variant": "int8",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Reliable Measurements",
+        "variant": null,
+        "unit": "%",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "fp32",
+        "unit": "rows/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "int8",
+        "unit": "rows/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      }
+    ],
+    "artifacts": [
+      "energy_report.json",
+      "energy_summary.csv",
+      "results_interpretation.md"
+    ],
+    "csv_header": [
+      "variant",
+      "passes",
+      "rows",
+      "duration_s",
+      "energy_kwh",
+      "cpu_energy_kwh",
+      "ram_energy_kwh",
+      "gpu_energy_kwh",
+      "emissions_kg",
+      "cpu_utilization_pct",
+      "measurement_mode",
+      "gpu_tracked",
+      "background_cpu_pct",
+      "contention_threshold_pct",
+      "inferences",
+      "energy_uj_per_inference",
+      "emissions_ng_per_inference",
+      "average_power_w",
+      "carbon_intensity_g_per_kwh",
+      "mean_latency_ms",
+      "p95_latency_ms",
+      "throughput",
+      "contention",
+      "intensity_source",
+      "quality_metric",
+      "quality_score"
+    ],
+    "json_keys": [
+      "intensity_source",
+      "variants"
+    ],
+    "json_variant_keys": [
+      "average_power_w",
+      "background_cpu_pct",
+      "batch_latencies_s",
+      "carbon_intensity_g_per_kwh",
+      "contention",
+      "contention_threshold_pct",
+      "cpu_energy_kwh",
+      "cpu_utilization_pct",
+      "duration_s",
+      "emissions_kg",
+      "emissions_ng_per_inference",
+      "energy_kwh",
+      "energy_uj_per_inference",
+      "gpu_energy_kwh",
+      "gpu_tracked",
+      "hardware",
+      "inferences",
+      "mean_latency_ms",
+      "measurement_mode",
+      "p95_latency_ms",
+      "passes",
+      "quality",
+      "ram_energy_kwh",
+      "rows",
+      "throughput",
+      "variant"
+    ],
+    "json_hardware_keys": [
+      "codecarbon_version",
+      "country_iso_code",
+      "cpu_count",
+      "cpu_model",
+      "gpu_count",
+      "gpu_model",
+      "os",
+      "pue",
+      "ram_total_size_gb",
+      "region",
+      "tracking_mode"
+    ],
+    "interpretation_headings": [
+      "# What these results mean",
+      "## Can you trust them?",
+      "## Should you use INT8?",
+      "## The numbers at scale",
+      "## How the numbers were obtained",
+      "## Settings used",
+      "## Reading the charts"
+    ]
+  },
+  "regression_fp32": {
+    "measures": [
+      {
+        "name": "Average Power",
+        "variant": "fp32",
+        "unit": "W",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Background CPU Load",
+        "variant": "fp32",
+        "unit": "percent",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CO2 Emissions",
+        "variant": "fp32",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Energy",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Utilization",
+        "variant": "fp32",
+        "unit": "percent",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "fp32",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Inference",
+        "variant": "fp32",
+        "unit": "ng CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Inference",
+        "variant": "fp32",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "fp32",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Model Quality",
+        "variant": "fp32",
+        "unit": null,
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "fp32",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "RAM Energy",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Reliable Measurements",
+        "variant": null,
+        "unit": "%",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "fp32",
+        "unit": "rows/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      }
+    ],
+    "artifacts": [
+      "energy_report.json",
+      "energy_summary.csv",
+      "results_interpretation.md"
+    ],
+    "csv_header": [
+      "variant",
+      "passes",
+      "rows",
+      "duration_s",
+      "energy_kwh",
+      "cpu_energy_kwh",
+      "ram_energy_kwh",
+      "gpu_energy_kwh",
+      "emissions_kg",
+      "cpu_utilization_pct",
+      "measurement_mode",
+      "gpu_tracked",
+      "background_cpu_pct",
+      "contention_threshold_pct",
+      "inferences",
+      "energy_uj_per_inference",
+      "emissions_ng_per_inference",
+      "average_power_w",
+      "carbon_intensity_g_per_kwh",
+      "mean_latency_ms",
+      "p95_latency_ms",
+      "throughput",
+      "contention",
+      "intensity_source",
+      "quality_metric",
+      "quality_score"
+    ],
+    "json_keys": [
+      "intensity_source",
+      "variants"
+    ],
+    "json_variant_keys": [
+      "average_power_w",
+      "background_cpu_pct",
+      "batch_latencies_s",
+      "carbon_intensity_g_per_kwh",
+      "contention",
+      "contention_threshold_pct",
+      "cpu_energy_kwh",
+      "cpu_utilization_pct",
+      "duration_s",
+      "emissions_kg",
+      "emissions_ng_per_inference",
+      "energy_kwh",
+      "energy_uj_per_inference",
+      "gpu_energy_kwh",
+      "gpu_tracked",
+      "hardware",
+      "inferences",
+      "mean_latency_ms",
+      "measurement_mode",
+      "p95_latency_ms",
+      "passes",
+      "quality",
+      "ram_energy_kwh",
+      "rows",
+      "throughput",
+      "variant"
+    ],
+    "json_hardware_keys": [
+      "codecarbon_version",
+      "country_iso_code",
+      "cpu_count",
+      "cpu_model",
+      "gpu_count",
+      "gpu_model",
+      "os",
+      "pue",
+      "ram_total_size_gb",
+      "region",
+      "tracking_mode"
+    ],
+    "interpretation_headings": [
+      "# What these results mean",
+      "## Can you trust them?",
+      "## The numbers at scale",
+      "## How the numbers were obtained",
+      "## Settings used",
+      "## Reading the charts"
+    ]
+  },
+  "classification_no_target": {
+    "measures": [
+      {
+        "name": "Average Power",
+        "variant": "fp32",
+        "unit": "W",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Average Power",
+        "variant": "int8",
+        "unit": "W",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Background CPU Load",
+        "variant": "fp32",
+        "unit": "percent",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Background CPU Load",
+        "variant": "int8",
+        "unit": "percent",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CO2 Emissions",
+        "variant": "fp32",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CO2 Emissions",
+        "variant": "int8",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Energy",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Energy",
+        "variant": "int8",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Utilization",
+        "variant": "fp32",
+        "unit": "percent",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CPU Utilization",
+        "variant": "int8",
+        "unit": "percent",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "fp32",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "int8",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Inference",
+        "variant": "fp32",
+        "unit": "ng CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Inference",
+        "variant": "int8",
+        "unit": "ng CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "int8",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Savings vs FP32",
+        "variant": "int8",
+        "unit": "percent",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Inference",
+        "variant": "fp32",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Inference",
+        "variant": "int8",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "fp32",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "int8",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "fp32",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "int8",
+        "unit": "ms",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "RAM Energy",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "RAM Energy",
+        "variant": "int8",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Reliable Measurements",
+        "variant": null,
+        "unit": "%",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "fp32",
+        "unit": "rows/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "int8",
+        "unit": "rows/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      }
+    ],
+    "artifacts": [
+      "energy_report.json",
+      "energy_summary.csv",
+      "results_interpretation.md"
+    ],
+    "csv_header": [
+      "variant",
+      "passes",
+      "rows",
+      "duration_s",
+      "energy_kwh",
+      "cpu_energy_kwh",
+      "ram_energy_kwh",
+      "gpu_energy_kwh",
+      "emissions_kg",
+      "cpu_utilization_pct",
+      "measurement_mode",
+      "gpu_tracked",
+      "background_cpu_pct",
+      "contention_threshold_pct",
+      "inferences",
+      "energy_uj_per_inference",
+      "emissions_ng_per_inference",
+      "average_power_w",
+      "carbon_intensity_g_per_kwh",
+      "mean_latency_ms",
+      "p95_latency_ms",
+      "throughput",
+      "contention",
+      "intensity_source"
+    ],
+    "json_keys": [
+      "intensity_source",
+      "variants"
+    ],
+    "json_variant_keys": [
+      "average_power_w",
+      "background_cpu_pct",
+      "batch_latencies_s",
+      "carbon_intensity_g_per_kwh",
+      "contention",
+      "contention_threshold_pct",
+      "cpu_energy_kwh",
+      "cpu_utilization_pct",
+      "duration_s",
+      "emissions_kg",
+      "emissions_ng_per_inference",
+      "energy_kwh",
+      "energy_uj_per_inference",
+      "gpu_energy_kwh",
+      "gpu_tracked",
+      "hardware",
+      "inferences",
+      "mean_latency_ms",
+      "measurement_mode",
+      "p95_latency_ms",
+      "passes",
+      "quality",
+      "ram_energy_kwh",
+      "rows",
+      "throughput",
+      "variant"
+    ],
+    "json_hardware_keys": [
+      "codecarbon_version",
+      "country_iso_code",
+      "cpu_count",
+      "cpu_model",
+      "gpu_count",
+      "gpu_model",
+      "os",
+      "pue",
+      "ram_total_size_gb",
+      "region",
+      "tracking_mode"
+    ],
+    "interpretation_headings": [
+      "# What these results mean",
+      "## Can you trust them?",
+      "## Should you use INT8?",
+      "## The numbers at scale",
+      "## How the numbers were obtained",
+      "## Settings used",
+      "## Reading the charts"
+    ]
+  }
+}
