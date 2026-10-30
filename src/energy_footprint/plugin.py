@@ -1,7 +1,4 @@
 import copy
-import csv
-import io
-import json
 
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
@@ -21,9 +18,9 @@ from pydantic import ValidationError
 
 from .carbon_intensity import resolve_intensity
 from .config_form import FORM_UI_SCHEMA, ConfigForm
+from .core.report import interpret, report_json, summary_csv
 from .core.result import EvaluationOutput, VariantOutput
 from .data_input_provider import DataFrameProvider
-from .interpretation import interpret
 from .measurement import MeasurementResult, TrackerSettings
 from .model_input_provider import OnnxModel, OnnxModelProvider
 
@@ -374,34 +371,8 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
     def _upload_reports(self, output: EvaluationOutput) -> None:
         # Markdown is rendered in the AISC artifacts section
         self.upload_artifact("results_interpretation.md", interpret(output).encode())
-
-        rows = []
-        for v in output.variants:
-            row = v.measurement.summary()
-            row.pop("hardware")
-            row["intensity_source"] = output.intensity.source.value
-            if v.quality is not None:
-                row.update(quality_metric=v.quality.metric, quality_score=v.quality.score)
-            rows.append(row)
-
-        buffer = io.StringIO()
-        writer = csv.DictWriter(buffer, fieldnames=list({k: None for r in rows for k in r}))
-        writer.writeheader()
-        writer.writerows(rows)
-        self.upload_artifact("energy_summary.csv", buffer.getvalue().encode())
-
-        report = {
-            "intensity_source": output.intensity.source.value,
-            "variants": [
-                {
-                    **v.measurement.summary(),
-                    "batch_latencies_s": v.measurement.batch_latencies_s,
-                    "quality": None if v.quality is None else {"metric": v.quality.metric, "score": v.quality.score},
-                }
-                for v in output.variants
-            ],
-        }
-        self.upload_artifact("energy_report.json", json.dumps(report, indent=2, default=str).encode())
+        self.upload_artifact("energy_summary.csv", summary_csv(output))
+        self.upload_artifact("energy_report.json", report_json(output))
 
     # ========================== Metrics ==========================
 
