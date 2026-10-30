@@ -349,29 +349,40 @@ flowchart TD
 ```
 src/energy_footprint/
 ├── __init__.py              exports InferenceEnergyPlugin
-├── plugin.py                the plugin: inputs, settings, form logic, evaluate, metrics, charts
+├── core/                    how we measure: no ONNX or AISC imports (enforced by tests/test_core_boundary.py)
+│   ├── measure.py           Workload protocol; warm-up, measured loop, CodeCarbon tracker, mode and contention
+│   ├── result.py            MeasurementResult, VariantOutput, EvaluationOutput, unit constants
+│   ├── carbon.py            carbon intensity resolution, Electricity Maps lookup
+│   ├── quality.py           accuracy / R², task detection
+│   └── report.py            energy_summary.csv, energy_report.json, results_interpretation.md (verdict rules)
+├── plugin.py                the AISC plugin: inputs, settings, form logic, evaluate, metrics, charts
 ├── config_form.py           Pydantic config model behind the evaluation form
 ├── data_input_provider.py   CSV / Parquet → pandas DataFrame
 ├── model_input_provider.py  keeps ONNX bytes; creates sessions and the INT8 copy
 ├── onnx_feeds.py            DataFrame → ONNX inputs; batching
-├── measurement.py           warm-up, measured loop, CodeCarbon tracker, measurement-mode detection
-├── carbon_intensity.py      carbon intensity resolution, Electricity Maps lookup
-├── interpretation.py        plain-language Markdown report (verdict rules and thresholds)
-└── quality.py               accuracy / R², task detection
+├── measurement.py           OnnxWorkload and measure_inference(); re-exports core names
+└── carbon_intensity.py, quality.py, interpretation.py
+                             old names, pointing to the core modules until step 2 of the core extraction
 scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
 ├── run_local.py             runs the plugin like the eval worker and prints a results table
 ├── demo.py                  three-stage demo: clean FP32 vs INT8, under CPU load, carbon intensity sources
+├── contract_snapshot.py     records the AISC contract (measure names, units, dimensions, report structure)
 └── check_power_meters.py    shows which power meters are visible (stdlib only; run in the eval worker)
 deploy/
 ├── docker-compose.energy.yml      AISC override: expose CPU energy counters (RAPL) on Linux hosts
 └── docker-compose.energy-gpu.yml  AISC override: expose NVIDIA GPUs (NVML)
 tests/                       pytest suite (uses the sample-data generator)
+└── contract/baseline.json   the AISC contract that tests/test_contract.py checks against
 ```
 
 **Import rule:** the backend imports the plugin only to list it and build its forms, and it doesn't
 install the plugin's dependencies. So numpy, pandas, onnxruntime, CodeCarbon and requests are imported
-**inside functions**, never at module level.
+**inside functions**, never at module level. In `core/`, `tests/test_core_boundary.py` checks this.
+
+**Core and adapters:** `core/` measures any `Workload` (`unit`, `prepare()`, `batches()`, `run(batch)`
+returning the units done). The ONNX code is the first workload (`OnnxWorkload` in `measurement.py`). The
+plan for the framework is in `docs/sdlc/`.
 
 ---
 
