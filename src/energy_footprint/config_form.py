@@ -3,11 +3,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .core.quality import TaskType
 
-class TaskType(str, enum.Enum):
-    AUTO = "auto"
-    CLASSIFICATION = "classification"
-    REGRESSION = "regression"
+__all__ = ["FORM_UI_SCHEMA", "ConfigForm", "TaskType", "TrackingMode"]
 
 
 class TrackingMode(str, enum.Enum):

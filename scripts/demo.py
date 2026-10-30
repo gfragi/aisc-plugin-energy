@@ -192,7 +192,7 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.ERROR, format="  %(levelname)s %(name)s: %(message)s")
     # Show why a live lookup failed
-    logging.getLogger("energy_footprint.carbon_intensity").setLevel(logging.WARNING)
+    logging.getLogger("energy_footprint.core.carbon").setLevel(logging.WARNING)
 
     print("Building a sample classification model (MLP, 12 features) and a 2,000-row test set...")
     with warnings.catch_warnings():
