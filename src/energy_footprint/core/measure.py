@@ -5,7 +5,7 @@ import logging
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from .result import CONTENTION_THRESHOLD_PCT, MeasurementResult
 
@@ -26,6 +26,7 @@ CPU_MODE_LABELS = {
 }
 
 
+@runtime_checkable
 class Workload(Protocol):
     """What is measured: one pass runs every batch once."""
 
@@ -41,6 +42,7 @@ class Workload(Protocol):
         """Do the work for one batch and return the number of units completed."""
 
 
+@runtime_checkable
 class Variant(Protocol):
     """One of the things being compared, e.g. "fp32" and "int8", or two batch sizes."""
 

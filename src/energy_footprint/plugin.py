@@ -18,10 +18,10 @@ from pydantic import ValidationError
 
 from .carbon_intensity import resolve_intensity
 from .config_form import FORM_UI_SCHEMA, ConfigForm
+from .core.measure import TrackerSettings
 from .core.report import interpret, report_json, summary_csv
-from .core.result import EvaluationOutput, VariantOutput
+from .core.result import EvaluationOutput, MeasurementResult, VariantOutput
 from .data_input_provider import DataFrameProvider
-from .measurement import MeasurementResult, TrackerSettings
 from .model_input_provider import OnnxModel, OnnxModelProvider
 
 MODEL_INPUT = "model"
@@ -258,10 +258,9 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
     # ========================== Evaluation ==========================
 
     def evaluate(self, config_data: dict) -> EvaluationOutput:
-        from .measurement import measure_inference
-        from .model_input_provider import quantize_int8
-        from .onnx_feeds import build_feeds
-        from .quality import compute_quality
+        from .adapters.onnx_tabular import OnnxVariant, quantize_int8
+        from .core.measure import measure
+        from .core.quality import compute_quality
 
         config = self.validate_config_form_data(config_data)
         model: OnnxModel | None = self.get_input_data(MODEL_INPUT)
@@ -294,17 +293,18 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         )
         self.logger.info("Carbon intensity source: %s, tracker settings: %s", intensity.source.value, settings)
 
-        variants: list[tuple[str, OnnxModel]] = [("fp32", model)]
+        variants = [OnnxVariant("fp32", model, features, config.batch_size)]
         if config.compare_int8:
             try:
-                variants.append(("int8", quantize_int8(model)))
+                variants.append(OnnxVariant("int8", quantize_int8(model), features, config.batch_size))
             except Exception:
                 self.logger.exception("INT8 quantization failed; only the original model is measured")
 
         output = EvaluationOutput(intensity=intensity, config=config, settings=settings)
-        for index, (variant, variant_model) in enumerate(variants):
-            session = variant_model.session()
-            feeds = build_feeds(session, features)
+        for index, onnx_variant in enumerate(variants):
+            variant = onnx_variant.name
+            # Session and feeds are created here, before the tracker starts
+            workload = onnx_variant.build()
 
             def on_pass(passes: int, elapsed: float, index: int = index, variant: str = variant) -> None:
                 # Measurement ends when both the pass count and the minimum time are reached
@@ -319,13 +319,10 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                     )
                 )
 
-            measurement = measure_inference(
-                variant,
-                session,
-                feeds,
-                len(features),
+            measurement = measure(
+                workload,
                 settings,
-                batch_size=config.batch_size,
+                variant=variant,
                 warmup_runs=config.warmup_runs,
                 repetitions=config.repetitions,
                 min_duration_s=config.min_duration_seconds,
@@ -351,8 +348,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
 
             quality = None
             if y_true is not None:
-                predictions = session.run([session.get_outputs()[0].name], feeds)[0]
-                quality = compute_quality(y_true, predictions, config.task_type)
+                quality = compute_quality(y_true, workload.predict(), config.task_type)
             output.variants.append(VariantOutput(measurement, quality))
 
         self._upload_reports(output)
