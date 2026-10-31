@@ -2,6 +2,7 @@
 
 import glob
 import logging
+import random
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -16,6 +17,9 @@ logger = logging.getLogger(__name__)
 
 RAPL_ENERGY_FILES = "/sys/class/powercap/intel-rapl*/energy_uj"
 PROGRESS_INTERVAL_S = 0.5
+# Batch latencies kept for the report; past this, a fixed-seed reservoir sample (exact count and sum kept)
+MAX_STORED_LATENCIES = 100_000
+LATENCY_SAMPLE_SEED = 0
 # CodeCarbon CPU backends -> how the reported energy was obtained
 CPU_MODE_LABELS = {
     "intel_rapl": "measured-rapl",
@@ -170,15 +174,28 @@ def measure(
     # Built once, so preparing the batches is not measured
     batches = list(workload.batches())
     units = 0
+    latency_count = 0
+    latency_sum = 0.0
+    max_stored = MAX_STORED_LATENCIES
+    sampler = random.Random(LATENCY_SAMPLE_SEED)
 
     def run_pass(latencies: list[float] | None = None) -> None:
-        nonlocal units
+        nonlocal units, latency_count, latency_sum
         for batch in batches:
             start = time.perf_counter()
             done = workload.run(batch)
             if latencies is not None:
-                latencies.append(time.perf_counter() - start)
+                latency = time.perf_counter() - start
                 units += done
+                latency_count += 1
+                latency_sum += latency
+                if latency_count <= max_stored:
+                    latencies.append(latency)
+                else:
+                    # Reservoir sampling: every batch has the same chance to be kept
+                    slot = sampler.randrange(latency_count)
+                    if slot < max_stored:
+                        latencies[slot] = latency
 
     for _ in range(warmup_runs):
         run_pass()
@@ -243,6 +260,8 @@ def measure(
         contention_threshold_pct=contention_threshold_pct,
         batch_latencies_s=latencies,
         units=units,
+        latency_count=latency_count,
+        latency_sum_s=latency_sum,
         unit=workload.unit,
         hardware={
             "os": data.os,

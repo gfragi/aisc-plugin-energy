@@ -37,6 +37,11 @@ class MeasurementResult:
     # Functional units done (inferences for ONNX); None = passes x rows. Not part of the reports.
     units: int | None = None
     unit: str = "inference"
+    # Exact batch count and total time. batch_latencies_s holds at most MAX_STORED_LATENCIES of them
+    # (a fixed-seed random sample past that), so very fast workloads don't produce huge reports.
+    # None = every latency is stored. Not part of the reports.
+    latency_count: int | None = None
+    latency_sum_s: float | None = None
 
     @property
     def contention(self) -> bool:
@@ -65,11 +70,19 @@ class MeasurementResult:
         return self.emissions_kg * 1000 / self.energy_kwh if self.energy_kwh > 0 else 0.0
 
     @property
+    def latencies_sampled(self) -> bool:
+        """Whether batch_latencies_s is a sample rather than every batch."""
+        return self.latency_count is not None and self.latency_count > len(self.batch_latencies_s)
+
+    @property
     def mean_latency_ms(self) -> float:
+        if self.latencies_sampled:
+            return self.latency_sum_s / self.latency_count * 1000
         return statistics.fmean(self.batch_latencies_s) * 1000 if self.batch_latencies_s else 0.0
 
     @property
     def p95_latency_ms(self) -> float:
+        """Exact when every latency is stored, estimated from the sample otherwise."""
         if not self.batch_latencies_s:
             return 0.0
         if len(self.batch_latencies_s) == 1:
@@ -78,7 +91,7 @@ class MeasurementResult:
 
     @property
     def throughput(self) -> float:
-        busy = sum(self.batch_latencies_s)
+        busy = self.latency_sum_s if self.latencies_sampled else sum(self.batch_latencies_s)
         return self.inferences / busy if busy > 0 else 0.0
 
     def summary(self) -> dict[str, Any]:
@@ -87,6 +100,8 @@ class MeasurementResult:
         # Kept out of the reports, whose keys are part of the AISC contract
         data.pop("units")
         data.pop("unit")
+        data.pop("latency_count")
+        data.pop("latency_sum_s")
         data.update(
             inferences=self.inferences,
             energy_uj_per_inference=self.energy_uj_per_inference,
