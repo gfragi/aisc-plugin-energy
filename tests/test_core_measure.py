@@ -84,3 +84,37 @@ def test_below_the_cap_every_latency_is_kept_and_values_are_unchanged():
     # The same formulas as before the cap existed
     assert m.mean_latency_ms == statistics.fmean(m.batch_latencies_s) * 1000
     assert m.throughput == m.units / sum(m.batch_latencies_s)
+
+
+class _NamedVariant:
+    def __init__(self, name: str):
+        self.name = name
+        self.built = False
+
+    def build(self) -> SlowerWorkload:
+        self.built = True
+        return SlowerWorkload()
+
+
+def test_measure_variants_runs_each_variant_in_order():
+    from energy_footprint.core import QualityResult, TaskType, measure_variants
+
+    variants = [_NamedVariant(name) for name in ("a", "b", "c")]
+    passes, measured = [], []
+    outputs = measure_variants(
+        variants,
+        SETTINGS,
+        warmup_runs=0,
+        repetitions=2,
+        min_duration_s=0.0,
+        on_pass=lambda index, name, n, elapsed: passes.append((index, name)),
+        score=lambda workload: QualityResult(TaskType.CLASSIFICATION, "Dummy", 1.0),
+        on_measured=lambda index, output: measured.append((index, output.measurement.variant)),
+    )
+
+    assert [o.measurement.variant for o in outputs] == ["a", "b", "c"]
+    assert all(v.built for v in variants)
+    assert measured == [(0, "a"), (1, "b"), (2, "c")]
+    assert {name for _, name in passes} == {"a", "b", "c"}
+    assert all(o.quality.metric == "Dummy" for o in outputs)
+    assert all(o.measurement.passes >= 2 for o in outputs)

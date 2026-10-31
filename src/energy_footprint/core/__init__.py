@@ -9,6 +9,7 @@ from .measure import TrackerSettings, Variant, Workload, measure
 from .quality import QualityResult, TaskType, compute_quality
 from .report import interpret, report_json, summary_csv
 from .result import EvaluationOutput, MeasurementResult, VariantOutput
+from .run import measure_variants
 
 __all__ = [
     "EvaluationOutput",
@@ -24,6 +25,7 @@ __all__ = [
     "compute_quality",
     "interpret",
     "measure",
+    "measure_variants",
     "report_json",
     "resolve_intensity",
     "summary_csv",

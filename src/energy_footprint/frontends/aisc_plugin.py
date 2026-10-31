@@ -16,9 +16,10 @@ from aisc_plugin_interface import (
 )
 from pydantic import ValidationError
 
-from ..adapters.onnx_tabular import OnnxModel
+from ..adapters.onnx_tabular import OnnxModel, OnnxWorkload
 from ..core.carbon import resolve_intensity
 from ..core.measure import TrackerSettings
+from ..core.quality import QualityResult
 from ..core.report import interpret, report_json, summary_csv
 from ..core.result import EvaluationOutput, MeasurementResult, VariantOutput
 from .aisc_form import FORM_UI_SCHEMA, ConfigForm
@@ -259,8 +260,8 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
 
     def evaluate(self, config_data: dict) -> EvaluationOutput:
         from ..adapters.onnx_tabular import OnnxVariant, quantize_int8
-        from ..core.measure import measure
         from ..core.quality import compute_quality
+        from ..core.run import measure_variants
 
         config = self.validate_config_form_data(config_data)
         model: OnnxModel | None = self.get_input_data(MODEL_INPUT)
@@ -300,35 +301,22 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             except Exception:
                 self.logger.exception("INT8 quantization failed; only the original model is measured")
 
-        output = EvaluationOutput(intensity=intensity, config=config, settings=settings)
-        for index, onnx_variant in enumerate(variants):
-            variant = onnx_variant.name
-            # Session and feeds are created here, before the tracker starts
-            workload = onnx_variant.build()
-
-            def on_pass(passes: int, elapsed: float, index: int = index, variant: str = variant) -> None:
-                # Measurement ends when both the pass count and the minimum time are reached
-                done = min(
-                    passes / config.repetitions,
-                    elapsed / config.min_duration_seconds if config.min_duration_seconds else 1.0,
-                )
-                self.report_progress(
-                    TaskProgress(
-                        progress=min((index + min(done, 1.0)) / len(variants), 1.0),
-                        extra={"desc": f"Measuring {variant}", "variant": variant, "passes": passes},
-                    )
-                )
-
-            measurement = measure(
-                workload,
-                settings,
-                variant=variant,
-                warmup_runs=config.warmup_runs,
-                repetitions=config.repetitions,
-                min_duration_s=config.min_duration_seconds,
-                contention_threshold_pct=config.contention_threshold_pct,
-                on_pass=on_pass,
+        def on_pass(index: int, variant: str, passes: int, elapsed: float) -> None:
+            # Measurement ends when both the pass count and the minimum time are reached
+            done = min(
+                passes / config.repetitions,
+                elapsed / config.min_duration_seconds if config.min_duration_seconds else 1.0,
             )
+            self.report_progress(
+                TaskProgress(
+                    progress=min((index + min(done, 1.0)) / len(variants), 1.0),
+                    extra={"desc": f"Measuring {variant}", "variant": variant, "passes": passes},
+                )
+            )
+
+        def on_measured(index: int, result: VariantOutput) -> None:
+            measurement = result.measurement
+            variant = measurement.variant
             self.logger.info(
                 "%s: %.6f kWh over %d inferences (%s)",
                 variant,
@@ -346,10 +334,23 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                     measurement.contention_threshold_pct,
                 )
 
-            quality = None
-            if y_true is not None:
-                quality = compute_quality(y_true, workload.predict(), config.task_type)
-            output.variants.append(VariantOutput(measurement, quality))
+        def score(workload: OnnxWorkload) -> QualityResult | None:
+            # After measuring, outside the tracker
+            return compute_quality(y_true, workload.predict(), config.task_type) if y_true is not None else None
+
+        # build() creates each session and its feeds before the tracker starts
+        output = EvaluationOutput(intensity=intensity, config=config, settings=settings)
+        output.variants = measure_variants(
+            variants,
+            settings,
+            warmup_runs=config.warmup_runs,
+            repetitions=config.repetitions,
+            min_duration_s=config.min_duration_seconds,
+            contention_threshold_pct=config.contention_threshold_pct,
+            on_pass=on_pass,
+            score=score,
+            on_measured=on_measured,
+        )
 
         self._upload_reports(output)
         return output
