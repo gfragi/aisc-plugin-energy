@@ -1,5 +1,7 @@
 """core/ is the measurement method alone: no ONNX or AISC imports, heavy libraries only inside functions.
 
+adapters/ may use their model's libraries, but only inside functions, and never AISC.
+
 Checked by parsing the source, so nothing in core/ has to be importable without its dependencies.
 """
 
@@ -8,11 +10,16 @@ from pathlib import Path
 
 import pytest
 
-CORE = Path(__file__).resolve().parent.parent / "src" / "energy_footprint" / "core"
+PACKAGE = Path(__file__).resolve().parent.parent / "src" / "energy_footprint"
+CORE = PACKAGE / "core"
+ADAPTERS = PACKAGE / "adapters"
 # Not allowed anywhere in core/ (R1 in docs/sdlc/spec.md)
 FORBIDDEN = {"onnxruntime", "onnx", "aisc_plugin_interface"}
 # Allowed inside functions only: the AISC backend imports the package without these installed
 HEAVY = {"numpy", "pandas", "codecarbon", "psutil", "requests", "sklearn", "pydantic"}
+# Adapters: the model's libraries are allowed, inside functions; AISC belongs to the frontends
+ADAPTER_FORBIDDEN = {"aisc_plugin_interface"}
+ADAPTER_HEAVY = HEAVY | {"onnxruntime", "onnx"}
 
 
 def _imported_roots(node: ast.AST) -> list[str]:
@@ -45,20 +52,39 @@ def _module_level_imports(body: list[ast.stmt]) -> list[ast.stmt]:
     return found
 
 
-def violations(source: str) -> list[str]:
+def violations(
+    source: str,
+    forbidden: set[str] = FORBIDDEN,
+    heavy: set[str] = HEAVY,
+    sibling_packages: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Problems in one module's source; the defaults are core/'s rules.
+
+    `sibling_packages`: packages next to this one that it may import relatively (adapters may use core).
+    """
     tree = ast.parse(source)
     problems = []
     for node in ast.walk(tree):
-        problems += [f"imports {root}" for root in _imported_roots(node) if root in FORBIDDEN]
+        problems += [f"imports {root}" for root in _imported_roots(node) if root in forbidden]
         if isinstance(node, ast.ImportFrom) and node.level > 1:
-            problems.append(f"relative import leaves core/: {'.' * node.level}{node.module or ''}")
+            sibling = (node.module or "").split(".")[0]
+            if not (node.level == 2 and sibling in sibling_packages):
+                problems.append(f"relative import leaves its package: {'.' * node.level}{node.module or ''}")
     for node in _module_level_imports(tree.body):
-        problems += [f"imports {root} at module level" for root in _imported_roots(node) if root in HEAVY]
+        problems += [f"imports {root} at module level" for root in _imported_roots(node) if root in heavy]
     return problems
+
+
+def adapter_violations(source: str) -> list[str]:
+    return violations(source, ADAPTER_FORBIDDEN, ADAPTER_HEAVY, sibling_packages=frozenset({"core"}))
 
 
 def core_files() -> list[Path]:
     return sorted(CORE.glob("*.py"))
+
+
+def adapter_files() -> list[Path]:
+    return sorted(ADAPTERS.glob("*.py"))
 
 
 def test_core_has_files():
@@ -79,7 +105,8 @@ def test_core_file_respects_boundary(path):
         ("from aisc_plugin_interface import Measure", "imports aisc_plugin_interface"),
         ("import numpy as np", "imports numpy at module level"),
         ("try:\n    import codecarbon\nexcept ImportError:\n    pass", "imports codecarbon at module level"),
-        ("from ..plugin import METRICS", "relative import leaves core/: ..plugin"),
+        ("from ..plugin import METRICS", "relative import leaves its package: ..plugin"),
+        ("from ..core.measure import measure", "relative import leaves its package: ..core.measure"),
     ],
 )
 def test_boundary_check_catches(source, expected):
@@ -104,3 +131,26 @@ def test_core_public_names_resolve():
 
     assert all(getattr(core, name) is not None for name in core.__all__)
     assert {"measure", "Workload", "Variant", "MeasurementResult", "interpret"} <= set(core.__all__)
+
+
+@pytest.mark.parametrize("path", adapter_files(), ids=lambda p: p.name)
+def test_adapter_file_respects_boundary(path):
+    assert adapter_violations(path.read_text()) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("from aisc_plugin_interface import BaseInputProvider", "imports aisc_plugin_interface"),
+        ("import onnxruntime", "imports onnxruntime at module level"),
+        ("import pandas as pd", "imports pandas at module level"),
+        ("from ..frontends.aisc_plugin import METRICS", "relative import leaves its package: ..frontends.aisc_plugin"),
+    ],
+)
+def test_adapter_check_catches(source, expected):
+    assert expected in adapter_violations(source)
+
+
+def test_adapter_check_allows_model_libraries_in_functions_and_core():
+    assert adapter_violations("def f():\n    from onnxruntime import InferenceSession") == []
+    assert adapter_violations("from ..core.measure import Workload") == []

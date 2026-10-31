@@ -110,8 +110,9 @@ sequenceDiagram
     autonumber
     participant R as plugin_runtime
     participant P as InferenceEnergyPlugin
-    participant CI as carbon_intensity
-    participant M as measurement
+    participant CI as core.carbon
+    participant V as OnnxVariant
+    participant M as core.measure
     participant CC as CodeCarbon
     participant ORT as onnxruntime
 
@@ -124,8 +125,10 @@ sequenceDiagram
         P->>ORT: quantize_dynamic(model) gives INT8 copy
     end
     loop for each variant (fp32, int8)
-        P->>ORT: create session, build_feeds(dataset)
-        P->>M: measure_inference(...)
+        P->>V: build()
+        V->>ORT: create session, build_feeds(dataset)
+        V-->>P: OnnxWorkload
+        P->>M: measure(workload, settings)
         M->>ORT: warm-up passes (not measured)
         M->>CC: tracker.start()
         loop until repetitions AND min duration reached
@@ -136,7 +139,7 @@ sequenceDiagram
         CC-->>M: energy (CPU, RAM, GPU), emissions, hardware info
         M-->>P: MeasurementResult (+ measurement mode)
         opt target set
-            P->>ORT: predict once, compute accuracy or R²
+            P->>ORT: workload.predict() once, compute accuracy or R²
         end
     end
     P-->>R: upload energy_summary.csv, energy_report.json
@@ -232,7 +235,7 @@ Metric values affected by contention also get an **error** text (the AISC table'
 
 | File | Contents |
 |---|---|
-| `results_interpretation.md` | Plain-language explanation of the run, rendered by AISC: reliability, the INT8 verdict, per-inference values scaled to a billion predictions, how energy and emissions were obtained, and how to read each chart. Built by `interpretation.py`. |
+| `results_interpretation.md` | Plain-language explanation of the run, rendered by AISC: reliability, the INT8 verdict, per-inference values scaled to a billion predictions, how energy and emissions were obtained, and how to read each chart. Built by `core/report.py`. |
 | `energy_summary.csv` | One row per variant with every summary figure. Easy to open in a spreadsheet. |
 | `energy_report.json` | Everything in the CSV, plus every batch latency and the hardware/environment details (OS, CPU model, RAM, country, PUE, CodeCarbon version). Useful for audit and reproducibility. |
 
@@ -355,14 +358,13 @@ src/energy_footprint/
 │   ├── carbon.py            carbon intensity resolution, Electricity Maps lookup
 │   ├── quality.py           accuracy / R², task detection
 │   └── report.py            energy_summary.csv, energy_report.json, results_interpretation.md (verdict rules)
-├── plugin.py                the AISC plugin: inputs, settings, form logic, evaluate, metrics, charts
-├── config_form.py           Pydantic config model behind the evaluation form
-├── data_input_provider.py   CSV / Parquet → pandas DataFrame
-├── model_input_provider.py  keeps ONNX bytes; creates sessions and the INT8 copy
-├── onnx_feeds.py            DataFrame → ONNX inputs; batching
-├── measurement.py           OnnxWorkload and measure_inference(); re-exports core names
-└── carbon_intensity.py, quality.py, interpretation.py
-                             old names, pointing to the core modules until step 2 of the core extraction
+├── adapters/                what we measure: model libraries inside functions only, no AISC (same test)
+│   └── onnx_tabular.py      DataFrame → ONNX feeds, batching, OnnxModel and its INT8 copy,
+│                            OnnxWorkload (one unit = one predicted row), OnnxVariant ("fp32", "int8")
+└── frontends/               where it runs
+    ├── aisc_plugin.py       the AISC plugin: inputs, settings, form logic, evaluate, metrics, charts
+    ├── aisc_form.py         Pydantic config model behind the evaluation form
+    └── aisc_inputs.py       AISC input providers: CSV / Parquet → DataFrame, ONNX bytes → OnnxModel
 scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
 ├── run_local.py             runs the plugin like the eval worker and prints a results table
@@ -378,11 +380,19 @@ tests/                       pytest suite (uses the sample-data generator)
 
 **Import rule:** the backend imports the plugin only to list it and build its forms, and it doesn't
 install the plugin's dependencies. So numpy, pandas, onnxruntime, CodeCarbon and requests are imported
-**inside functions**, never at module level. In `core/`, `tests/test_core_boundary.py` checks this.
+**inside functions**, never at module level. In `core/` and `adapters/`, `tests/test_core_boundary.py`
+checks this.
 
-**Core and adapters:** `core/` measures any `Workload` (`unit`, `prepare()`, `batches()`, `run(batch)`
-returning the units done). The ONNX code is the first workload (`OnnxWorkload` in `measurement.py`). The
-plan for the framework is in `docs/sdlc/`.
+**Core, adapters, frontends:** `core/` measures any `Workload` (`unit`, `prepare()`, `batches()`,
+`run(batch)` returning the units done), built by a `Variant` (`name`, `build()`). An adapter turns a kind
+of model into variants: ONNX is the first (`adapters/onnx_tabular.py`). A frontend runs core and
+adapters somewhere: the AISC plugin is the first. AISC finds the plugin through the package root
+(`energy_footprint.InferenceEnergyPlugin`), so the frontend's module path is free to change. The plan
+for the framework is in `docs/sdlc/`.
+
+`energy_footprint.core` exports the function `measure`, which hides the submodule of the same name
+from `from energy_footprint.core import measure` and `import energy_footprint.core.measure as x`. Use
+`from energy_footprint.core.measure import ...` for the module's other names.
 
 ---
 

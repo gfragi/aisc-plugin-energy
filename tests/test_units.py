@@ -2,11 +2,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from energy_footprint.carbon_intensity import IntensitySource, resolve_intensity
-from energy_footprint.config_form import ConfigForm, TaskType
-from energy_footprint.measurement import background_cpu_pct
-from energy_footprint.onnx_feeds import batch_slices
-from energy_footprint.quality import compute_quality, infer_task
+from energy_footprint.adapters.onnx_tabular import batch_slices
+from energy_footprint.core.carbon import IntensitySource, resolve_intensity
+from energy_footprint.core.measure import background_cpu_pct
+from energy_footprint.core.quality import compute_quality, infer_task
+from energy_footprint.frontends.aisc_form import ConfigForm, TaskType
 
 
 def test_intensity_precedence(monkeypatch):
@@ -16,7 +16,7 @@ def test_intensity_precedence(monkeypatch):
         calls.append((token, zone))
         return 42.0
 
-    monkeypatch.setattr("energy_footprint.carbon_intensity.fetch_live_intensity", fake_fetch)
+    monkeypatch.setattr("energy_footprint.core.carbon.fetch_live_intensity", fake_fetch)
 
     assert resolve_intensity(150.0, "tok", "LU").source == IntensitySource.USER
     assert calls == []
@@ -29,7 +29,7 @@ def test_intensity_precedence(monkeypatch):
 
 
 def test_intensity_falls_back_when_offline(monkeypatch):
-    monkeypatch.setattr("energy_footprint.carbon_intensity.fetch_live_intensity", lambda token, zone: None)
+    monkeypatch.setattr("energy_footprint.core.carbon.fetch_live_intensity", lambda token, zone: None)
     resolved = resolve_intensity(None, "tok", "LU")
     assert resolved.source == IntensitySource.COUNTRY_AVERAGE and resolved.forced_g_per_kwh is None
 
@@ -68,7 +68,7 @@ def test_config_validation():
 
 
 def test_feeds_per_column_inputs():
-    from energy_footprint.onnx_feeds import build_feeds
+    from energy_footprint.adapters.onnx_tabular import build_feeds
 
     class Node:
         def __init__(self, name, type_):
@@ -93,7 +93,7 @@ def test_check_power_meters_runs(capsys):
 def test_units_avoid_aisc_percent_heuristic():
     # The AISC KPI card multiplies "%" scores <= 1 by 100 (treating them as fractions), so a
     # value of -25.3 would show as -2530%. Percentages must use the "percent" unit instead.
-    from energy_footprint.plugin import METRICS
+    from energy_footprint.frontends.aisc_plugin import METRICS
 
     # Except fractions between 0 and 1, which the card shows as a coloured percentage on purpose
     fractions = {"Reliable Measurements"}
