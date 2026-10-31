@@ -16,7 +16,11 @@ if TYPE_CHECKING:
 
 
 class RunConfig(Protocol):
-    """The run settings the interpretation reports, read by attribute (the AISC ConfigForm has them all)."""
+    """The run settings the interpretation reports, read by attribute.
+
+    Every attribute is optional: "Settings used" lists only those the config has. The AISC ConfigForm has
+    them all; the CLI has no target column, INT8 switch or single batch size.
+    """
 
     target_feature: str | None
     compare_int8: bool
@@ -50,6 +54,8 @@ def report_json(output: "EvaluationOutput") -> bytes:
     """energy_report.json: the summary plus every batch latency and the hardware details."""
     report = {
         "intensity_source": output.intensity.source.value,
+        # Only for units other than "inference", so the AISC report keeps its keys
+        **({"unit": _unit(output)} if _unit(output) != "inference" else {}),
         "variants": [
             {
                 **v.measurement.summary(),
@@ -95,6 +101,52 @@ def _pct_change(new: float, base: float) -> float:
 
 def _faster_or_slower(change_pct: float) -> str:
     return f"{abs(change_pct):.0f}% {'slower' if change_pct > 0 else 'faster'}"
+
+
+def _unit(output: "EvaluationOutput") -> str:
+    return output.variants[0].measurement.unit if output.variants else "inference"
+
+
+def _plural(unit: str) -> str:
+    return unit + ("es" if unit.endswith(("s", "x", "ch", "sh")) else "s")
+
+
+def _is_int8_pair(variants: list["VariantOutput"]) -> bool:
+    return {v.measurement.variant for v in variants} == {"fp32", "int8"}
+
+
+def _comparison_section(variants: list["VariantOutput"], unit: str) -> list[str]:
+    """Each variant against the first, on energy and time per unit, for any set of variants."""
+    base = variants[0]
+    b = base.measurement
+    lines = [f"Compared with **{b.variant}**, the first variant:", ""]
+    for v in variants[1:]:
+        m = v.measurement
+        change = _pct_change(m.energy_uj_per_inference, b.energy_uj_per_inference)
+        if change <= -SAVINGS_CLEAR_PCT:
+            energy = f"**{-change:.0f}% less energy** per {unit}"
+        elif change >= SAVINGS_CLEAR_PCT:
+            energy = f"**{change:.0f}% more energy** per {unit}"
+        else:
+            energy = f"**about the same energy** per {unit} ({change:+.1f}%)"
+        # Time per unit, not per batch: batches differ in size between variants
+        time_change = _pct_change(b.throughput, m.throughput) if m.throughput else 0.0
+        time = f"{abs(time_change):.0f}% {'more' if time_change > 0 else 'less'} time"
+        line = f"- **{m.variant}** uses {energy} and takes {time} per {unit}"
+        if v.quality is not None and base.quality is not None:
+            line += f"; {v.quality.metric} {v.quality.score:.4f} vs {base.quality.score:.4f}"
+        lines.append(line + ".")
+
+    best = min(variants, key=lambda v: v.measurement.energy_uj_per_inference)
+    unreliable = any(v.measurement.contention for v in variants)
+    label = "Lowest energy (provisional, results not reliable)" if unreliable else "Lowest energy"
+    lines += [
+        "",
+        f"**{label}: {best.measurement.variant}**, at {best.measurement.energy_uj_per_inference:.3g} µJ per {unit}.",
+        "",
+        f"Rule of thumb: energy differences under {SAVINGS_CLEAR_PCT:.0f}% count as no clear difference.",
+    ]
+    return lines
 
 
 def _reliability_section(measurements: list[MeasurementResult]) -> list[str]:
@@ -192,24 +244,41 @@ def _settings_section(output: "EvaluationOutput") -> list[str]:
     if config is None:
         return []
     m = output.variants[0].measurement
-    batch = f"{config.batch_size} rows" if config.batch_size else f"whole dataset ({m.rows:,} rows)"
-    rows = [
-        ("Target column", config.target_feature or "none (no quality check)", "enables model quality"),
-        ("Compare with INT8", "yes" if config.compare_int8 else "no", "adds the INT8 comparison"),
-        ("Batch size", batch, "energy per inference depends strongly on it"),
-        ("Warm-up passes", str(config.warmup_runs), "excluded from the measurement"),
-        (
-            "Measured passes / minimum time",
-            f"{config.repetitions} / {config.min_duration_seconds:g} s",
-            "longer runs give steadier energy readings",
-        ),
-        ("Contention threshold", f"{config.contention_threshold_pct:g}%", "above it, results are unreliable"),
-        (
-            "Tracking mode",
-            getattr(config.tracking_mode, "value", config.tracking_mode),
-            "'process' counts only this evaluation's share",
-        ),
-    ]
+    unit = _unit(output)
+
+    def has(name: str) -> bool:
+        return hasattr(config, name)
+
+    rows = []
+    if has("target_feature"):
+        rows.append(("Target column", config.target_feature or "none (no quality check)", "enables model quality"))
+    if has("compare_int8"):
+        rows.append(("Compare with INT8", "yes" if config.compare_int8 else "no", "adds the INT8 comparison"))
+    if has("batch_size"):
+        batch = f"{config.batch_size} rows" if config.batch_size else f"whole dataset ({m.rows:,} rows)"
+        rows.append(("Batch size", batch, f"energy per {unit} depends strongly on it"))
+    if has("warmup_runs"):
+        rows.append(("Warm-up passes", str(config.warmup_runs), "excluded from the measurement"))
+    if has("repetitions") and has("min_duration_seconds"):
+        rows.append(
+            (
+                "Measured passes / minimum time",
+                f"{config.repetitions} / {config.min_duration_seconds:g} s",
+                "longer runs give steadier energy readings",
+            )
+        )
+    if has("contention_threshold_pct"):
+        rows.append(
+            ("Contention threshold", f"{config.contention_threshold_pct:g}%", "above it, results are unreliable")
+        )
+    if has("tracking_mode"):
+        rows.append(
+            (
+                "Tracking mode",
+                getattr(config.tracking_mode, "value", config.tracking_mode),
+                "'process' counts only this evaluation's share",
+            )
+        )
     if settings is not None:
         rows.append(("Country / PUE", f"{settings.country_iso_code} / {settings.pue:g}", "used for emissions"))
     lines = [
@@ -221,17 +290,17 @@ def _settings_section(output: "EvaluationOutput") -> list[str]:
         "",
     ]
     tips = []
-    if config.min_duration_seconds < 30:
+    if has("min_duration_seconds") and config.min_duration_seconds < 30:
         tips.append(
             f"The minimum time was {config.min_duration_seconds:g} s: fine for a quick check, but use 30-60 s "
             "for numbers you will report."
         )
-    if config.batch_size == 0:
+    if has("batch_size") and config.batch_size == 0:
         tips.append(
             "The whole dataset ran as one batch, the most efficient case. If the model will serve single "
-            "requests, re-run with batch size 1 to see the energy per inference in that setting."
+            f"requests, re-run with batch size 1 to see the energy per {unit} in that setting."
         )
-    if config.contention_threshold_pct > CONTENTION_THRESHOLD_PCT:
+    if has("contention_threshold_pct") and config.contention_threshold_pct > CONTENTION_THRESHOLD_PCT:
         tips.append(
             f"The contention threshold was raised to {config.contention_threshold_pct:g}%, so more background "
             "load was accepted."
@@ -241,9 +310,14 @@ def _settings_section(output: "EvaluationOutput") -> list[str]:
     return lines
 
 
-def interpret(output: "EvaluationOutput") -> str:
-    """Markdown report explaining what the run's results mean."""
+def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
+    """Markdown report explaining what the run's results mean.
+
+    `charts`: add the guide to the AISC results page's charts; front-ends without charts pass False.
+    """
     variants = output.variants
+    unit = _unit(output)
+    inference = unit == "inference"
     measurements = [v.measurement for v in variants]
     first = measurements[0]
     base = next((v for v in variants if v.measurement.variant == "fp32"), None)
@@ -256,15 +330,18 @@ def interpret(output: "EvaluationOutput") -> str:
     if base is not None and int8 is not None:
         lines += ["## Should you use INT8?", ""]
         lines += [*(f"{line}\n" for line in _int8_section(base, int8))]
+    if len(variants) > 1 and not _is_int8_pair(variants):
+        lines += ["## How the variants compare", "", *_comparison_section(variants, unit), ""]
 
+    scaled = f"{SCALE_INFERENCES:,} predictions" if inference else f"{SCALE_INFERENCES:,} {_plural(unit)}"
     lines += [
         "## The numbers at scale",
         "",
-        f"Per-inference values are tiny, so here they are scaled to {SCALE_INFERENCES:,} predictions:",
+        f"Per-{unit} values are tiny, so here they are scaled to {scaled}:",
         "",
         (
-            f"| Variant | Energy per inference | Energy per {SCALE_LABEL} | CO2 per {SCALE_LABEL} "
-            "| Mean latency (batch) | Throughput (rows/s) | Quality |"
+            f"| Variant | Energy per {unit} | Energy per {SCALE_LABEL} | CO2 per {SCALE_LABEL} "
+            f"| Mean latency (batch) | Throughput ({'rows' if inference else _plural(unit)}/s) | Quality |"
         ),
         "|---|---|---|---|---|---|---|",
         *(_variant_row(v) for v in variants),
@@ -281,7 +358,11 @@ def interpret(output: "EvaluationOutput") -> str:
             f"- **Emissions** are energy × {first.carbon_intensity_g_per_kwh:.0f} g CO2eq/kWh, "
             f"{INTENSITY_EXPLANATIONS.get(output.intensity.source, output.intensity.source.value)}."
         ),
-        f"- After warm-up, each variant ran over the {first.rows:,} rows repeatedly: "
+        (
+            f"- After warm-up, each variant ran over the {first.rows:,} rows repeatedly: "
+            if inference
+            else "- After warm-up, each variant repeated its batches: "
+        )
         + ", ".join(f"{m.variant} {m.passes:,} passes in {m.duration_s:.1f} s" for m in measurements)
         + ".",
     ]
@@ -295,6 +376,8 @@ def interpret(output: "EvaluationOutput") -> str:
 
     lines += ["", *_settings_section(output)]
 
+    if not charts:
+        return "\n".join(lines) + "\n"
     lines += [
         "",
         "## Reading the charts",
