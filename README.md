@@ -70,6 +70,47 @@ It builds a sample model and dataset in memory and runs the plugin in three stag
 The demo uses a 30% contention threshold, because a native run sees the whole desktop's idle load;
 AISC uses 10%. The reports of stages 1 and 2 are written to `output/demo/`.
 
+## Measure any Python model (standalone CLI)
+
+For models that aren't ONNX, or that can't leave your machine (scikit-learn, TabPFN, an SDK, a
+request to a served model), write a function that returns the variants to compare, and run the CLI.
+It uses the same method as the AISC plugin and writes the same three report files. Only the reports
+need to be shared, not the model or the data.
+
+```python
+# my_variants.py
+from energy_footprint.adapters.callable import CallableVariant
+
+
+def variants():
+    model, X = load_my_model_and_test_data()
+    return [
+        CallableVariant("batch=1", model.predict, X, batch_size=1),
+        CallableVariant("batch=64", model.predict, X, batch_size=64),
+    ]
+```
+
+```bash
+uv run energy-footprint measure my_variants.py:variants --seconds 30 --out reports/
+uv run energy-footprint measure examples/sklearn_batch_sizes.py:variants   # a ready-made example
+```
+
+- **Variants** can differ in anything: batch size, model, precision, gallery size. The report compares
+  each with the first and names the one with the lowest energy.
+- **Units**: one unit is one item of `data` by default ("inference"). For other work, set `unit` and
+  `count`, e.g. `CallableVariant("1:N", search, probes, unit="search")`. The report then says "per
+  search". The CSV and JSON keep their usual keys (`energy_uj_per_inference` means "per unit"), and the
+  JSON adds `"unit": "search"`.
+- **Not measured**: building each variant, its optional `prepare` hook, and the warm-up passes.
+- **Options**: `--seconds`, `--repetitions`, `--warmup`, `--contention-threshold` (use 20-30 on a busy
+  desktop), `--country`, `--intensity`, `--pue`, `--cpu-power`, `--out`. Live carbon intensity is used
+  when `ELECTRICITY_MAPS_API_TOKEN` and `ELECTRICITY_MAPS_ZONE` are set.
+- **Very fast functions**: the harness's own work, timing each call, is about 0.3 µs per call on a
+  laptop. For a function that takes about 1 µs or less, that overhead is a large share of the measured
+  energy. Give each call more work, e.g. a larger `batch_size`.
+
+The target file is imported and run like `python my_variants.py`, so only point the CLI at code you trust.
+
 ## Using it in AISC
 
 The platform loads plugins from its plugin folder (`PLUGIN_PATH`, `./def_plugins/` by default), which is

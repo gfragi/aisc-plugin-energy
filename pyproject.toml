@@ -16,6 +16,9 @@ dependencies = [
     "scikit-learn>=1.8.0",
 ]
 
+[project.scripts]
+energy-footprint = "energy_footprint.frontends.cli:main"
+
 [dependency-groups]
 dev = [
     "pyarrow>=23.0.1",

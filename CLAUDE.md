@@ -16,6 +16,7 @@ Generalising into a core measurement framework with adapters. Read `docs/sdlc/in
 - `uv run ruff check . && uv run ruff format --check .`
 - `uv run python scripts/run_local.py datasets/classification_mlp.onnx datasets/classification_test.csv --target target --contention-threshold 30`
 - `uv run python scripts/demo.py --skip-contention`
+- `uv run energy-footprint measure examples/sklearn_batch_sizes.py:variants --contention-threshold 30`
 
 ## Conventions
 

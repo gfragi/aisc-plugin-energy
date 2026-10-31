@@ -357,14 +357,20 @@ src/energy_footprint/
 │   ├── result.py            MeasurementResult, VariantOutput, EvaluationOutput, unit constants
 │   ├── carbon.py            carbon intensity resolution, Electricity Maps lookup
 │   ├── quality.py           accuracy / R², task detection
-│   └── report.py            energy_summary.csv, energy_report.json, results_interpretation.md (verdict rules)
+│   ├── run.py               measure_variants(): build, measure and score each variant in turn
+│   └── report.py            energy_summary.csv, energy_report.json, results_interpretation.md (INT8 verdict,
+│                            comparison of any variants, unit wording)
 ├── adapters/                what we measure: model libraries inside functions only, no AISC (same test)
-│   └── onnx_tabular.py      DataFrame → ONNX feeds, batching, OnnxModel and its INT8 copy,
-│                            OnnxWorkload (one unit = one predicted row), OnnxVariant ("fp32", "int8")
+│   ├── onnx_tabular.py      DataFrame → ONNX feeds, batching, OnnxModel and its INT8 copy,
+│   │                        OnnxWorkload (one unit = one predicted row), OnnxVariant ("fp32", "int8")
+│   └── callable.py          any Python function as a workload: CallableVariant(name, fn, data, ...)
 └── frontends/               where it runs
     ├── aisc_plugin.py       the AISC plugin: inputs, settings, form logic, evaluate, metrics, charts
     ├── aisc_form.py         Pydantic config model behind the evaluation form
-    └── aisc_inputs.py       AISC input providers: CSV / Parquet → DataFrame, ONNX bytes → OnnxModel
+    ├── aisc_inputs.py       AISC input providers: CSV / Parquet → DataFrame, ONNX bytes → OnnxModel
+    └── cli.py               standalone runner: `energy-footprint measure file.py:variants` (no AISC imports)
+examples/
+└── sklearn_batch_sizes.py   a scikit-learn model at three batch sizes, for the CLI
 scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
 ├── run_local.py             runs the plugin like the eval worker and prints a results table
@@ -385,8 +391,13 @@ checks this.
 
 **Core, adapters, frontends:** `core/` measures any `Workload` (`unit`, `prepare()`, `batches()`,
 `run(batch)` returning the units done), built by a `Variant` (`name`, `build()`). An adapter turns a kind
-of model into variants: ONNX is the first (`adapters/onnx_tabular.py`). A frontend runs core and
-adapters somewhere: the AISC plugin is the first. AISC finds the plugin through the package root
+of model into variants: ONNX (`adapters/onnx_tabular.py`) and any Python function
+(`adapters/callable.py`). A frontend runs core and adapters somewhere: the AISC plugin and the CLI, both
+through `core.run.measure_variants()`.
+
+Batch latencies: the exact count and total are always kept, and at most 100,000 individual latencies
+(a fixed-seed random sample past that), so very fast workloads don't produce huge reports. Mean latency
+and throughput use the exact totals; P95 is estimated from the sample when there is one. AISC finds the plugin through the package root
 (`energy_footprint.InferenceEnergyPlugin`), so the frontend's module path is free to change. The plan
 for the framework is in `docs/sdlc/`.
 

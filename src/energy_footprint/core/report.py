@@ -107,12 +107,25 @@ def _unit(output: "EvaluationOutput") -> str:
     return output.variants[0].measurement.unit if output.variants else "inference"
 
 
-def _plural(unit: str) -> str:
+def plural(unit: str) -> str:
+    """'search' -> 'searches', 'token' -> 'tokens'."""
     return unit + ("es" if unit.endswith(("s", "x", "ch", "sh")) else "s")
 
 
 def _is_int8_pair(variants: list["VariantOutput"]) -> bool:
     return {v.measurement.variant for v in variants} == {"fp32", "int8"}
+
+
+def _less(change_pct: float) -> str:
+    """-60 -> '60% less'; -99.8 -> '500× less', since percentages near 100 hide the size of the gap."""
+    ratio = 100 / (100 + change_pct) if change_pct > -100 else float("inf")
+    return f"{ratio:.0f}× less" if ratio >= 3 else f"{-change_pct:.0f}% less"
+
+
+def _more(change_pct: float) -> str:
+    """+40 -> '40% more'; +400 -> '5× more'."""
+    ratio = 1 + change_pct / 100
+    return f"{ratio:.0f}× more" if ratio >= 3 else f"{change_pct:.0f}% more"
 
 
 def _comparison_section(variants: list["VariantOutput"], unit: str) -> list[str]:
@@ -124,14 +137,14 @@ def _comparison_section(variants: list["VariantOutput"], unit: str) -> list[str]
         m = v.measurement
         change = _pct_change(m.energy_uj_per_inference, b.energy_uj_per_inference)
         if change <= -SAVINGS_CLEAR_PCT:
-            energy = f"**{-change:.0f}% less energy** per {unit}"
+            energy = f"**{_less(change)} energy** per {unit}"
         elif change >= SAVINGS_CLEAR_PCT:
-            energy = f"**{change:.0f}% more energy** per {unit}"
+            energy = f"**{_more(change)} energy** per {unit}"
         else:
             energy = f"**about the same energy** per {unit} ({change:+.1f}%)"
         # Time per unit, not per batch: batches differ in size between variants
         time_change = _pct_change(b.throughput, m.throughput) if m.throughput else 0.0
-        time = f"{abs(time_change):.0f}% {'more' if time_change > 0 else 'less'} time"
+        time = f"{_more(time_change) if time_change > 0 else _less(time_change)} time"
         line = f"- **{m.variant}** uses {energy} and takes {time} per {unit}"
         if v.quality is not None and base.quality is not None:
             line += f"; {v.quality.metric} {v.quality.score:.4f} vs {base.quality.score:.4f}"
@@ -333,7 +346,7 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
     if len(variants) > 1 and not _is_int8_pair(variants):
         lines += ["## How the variants compare", "", *_comparison_section(variants, unit), ""]
 
-    scaled = f"{SCALE_INFERENCES:,} predictions" if inference else f"{SCALE_INFERENCES:,} {_plural(unit)}"
+    scaled = f"{SCALE_INFERENCES:,} predictions" if inference else f"{SCALE_INFERENCES:,} {plural(unit)}"
     lines += [
         "## The numbers at scale",
         "",
@@ -341,7 +354,7 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
         "",
         (
             f"| Variant | Energy per {unit} | Energy per {SCALE_LABEL} | CO2 per {SCALE_LABEL} "
-            f"| Mean latency (batch) | Throughput ({'rows' if inference else _plural(unit)}/s) | Quality |"
+            f"| Mean latency (batch) | Throughput ({'rows' if inference else plural(unit)}/s) | Quality |"
         ),
         "|---|---|---|---|---|---|---|",
         *(_variant_row(v) for v in variants),
