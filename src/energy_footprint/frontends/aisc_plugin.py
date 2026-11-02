@@ -19,8 +19,12 @@ from pydantic import ValidationError
 from ..adapters.onnx_tabular import OnnxModel
 from ..core.carbon import resolve_intensity
 from ..core.measure import TrackerSettings
+from ..core.measures import CONTENTION_SENSITIVE, METRICS, contention_error, measure_rows
+
+# Re-exported: the AISC contract's measure definitions live in core.measures
+__all__ = ["CONTENTION_SENSITIVE", "METRICS", "InferenceEnergyPlugin", "contention_error"]
 from ..core.report import interpret, report_json, summary_csv
-from ..core.result import EvaluationOutput, MeasurementResult, VariantOutput
+from ..core.result import EvaluationOutput, VariantOutput
 from .aisc_form import FORM_UI_SCHEMA, ConfigForm
 from .aisc_inputs import DataFrameProvider, OnnxModelProvider
 
@@ -37,74 +41,6 @@ PUE_SETTING = "energy_pue"
 CPU_POWER_SETTING = "energy_cpu_power_watts"
 ZONE_SETTING = "electricity_maps_zone"
 TOKEN_SECRET = "electricity_maps_api_token"
-
-# Metric name -> (unit, direction, description).
-# Units are chosen so typical values land between ~0.1 and 1000: the AISC table rounds to three
-# decimals and chart axes truncate long labels. Percentages use "percent", because the AISC KPI card
-# treats "%" scores <= 1 as fractions and would show -25.3 as -2530%.
-METRICS: dict[str, tuple[str, MetricDirection, str]] = {
-    "Energy Consumed": ("Wh", MetricDirection.LOWER_IS_BETTER, "Total energy over all measured passes"),
-    "Energy per Inference": ("µJ", MetricDirection.LOWER_IS_BETTER, "Energy per predicted row"),
-    "CPU Energy": ("Wh", MetricDirection.LOWER_IS_BETTER, "CPU share of the total energy"),
-    "RAM Energy": ("Wh", MetricDirection.LOWER_IS_BETTER, "RAM share of the total energy (estimated from RAM size)"),
-    "GPU Energy": ("Wh", MetricDirection.LOWER_IS_BETTER, "GPU share of the total energy"),
-    "CO2 Emissions": ("mg CO2eq", MetricDirection.LOWER_IS_BETTER, "Total emissions over all measured passes"),
-    "Emissions per Inference": ("ng CO2eq", MetricDirection.LOWER_IS_BETTER, "Emissions per predicted row"),
-    "Mean Latency": ("ms", MetricDirection.LOWER_IS_BETTER, "Mean latency per batch"),
-    "P95 Latency": ("ms", MetricDirection.LOWER_IS_BETTER, "95th percentile latency per batch"),
-    "Throughput": ("rows/s", MetricDirection.HIGHER_IS_BETTER, "Predicted rows per second of inference time"),
-    "Average Power": ("W", MetricDirection.LOWER_IS_BETTER, "Mean power draw during measurement"),
-    "CPU Utilization": (
-        "percent",
-        MetricDirection.NEUTRAL,
-        "Share of the machine's CPU capacity used by the inference",
-    ),
-    "Background CPU Load": (
-        "percent",
-        MetricDirection.LOWER_IS_BETTER,
-        "Share of the machine's CPU capacity used by other work during measurement",
-    ),
-    "Carbon Intensity": ("g CO2eq/kWh", MetricDirection.NEUTRAL, "Grid carbon intensity used for emissions"),
-    "Model Quality": ("", MetricDirection.HIGHER_IS_BETTER, "Accuracy (classification) or R² (regression)"),
-    "Energy Savings vs FP32": ("percent", MetricDirection.HIGHER_IS_BETTER, "Energy per inference saved by INT8"),
-    "Quality Delta vs FP32": ("", MetricDirection.HIGHER_IS_BETTER, "INT8 quality minus FP32 quality"),
-    # Deliberately a 0-1 fraction with unit "%": the AISC KPI card then shows it as a percentage and
-    # colours it green (all reliable), amber or red, so users notice unreliable runs at a glance.
-    "Reliable Measurements": (
-        "%",
-        MetricDirection.HIGHER_IS_BETTER,
-        "Share of variants measured while other work stayed under the contention threshold",
-    ),
-}
-
-# Metrics skewed when other work competes for the CPU; they get an error when a variant was contended
-CONTENTION_SENSITIVE = {
-    "Energy Consumed",
-    "Energy per Inference",
-    "CPU Energy",
-    "RAM Energy",
-    "GPU Energy",
-    "CO2 Emissions",
-    "Emissions per Inference",
-    "Mean Latency",
-    "P95 Latency",
-    "Throughput",
-    "Average Power",
-    "Energy Savings vs FP32",
-}
-
-
-def contention_error(*measurements: MeasurementResult) -> str | None:
-    """Error text for metrics computed from contended measurements, or None when all are reliable."""
-    contended = [m for m in measurements if m.contention]
-    if not contended:
-        return None
-    worst = max(contended, key=lambda m: m.background_cpu_pct)
-    return (
-        f"Unreliable: other work used {worst.background_cpu_pct:.0f}% of the machine's CPU while measuring "
-        f"{worst.variant} (threshold {worst.contention_threshold_pct:.0f}%). "
-        "Re-run when no other evaluation or plugin is running."
-    )
 
 
 # Labels are all AISC shows next to each project setting dropdown, so they say what to create.
@@ -375,99 +311,10 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         return list(METRICS)
 
     def export_metrics(self, evaluation_output: EvaluationOutput) -> list[Measure]:
-        results: list[Measure] = []
-
-        def add(
-            name: str,
-            score: float,
-            variant: str,
-            m: MeasurementResult,
-            description: str | None = None,
-            error: str | None = None,
-        ) -> None:
-            unit, direction, default_description = METRICS[name]
-            if error is None and name in CONTENTION_SENSITIVE:
-                error = contention_error(m)
-            results.append(
-                Measure(
-                    name=name,
-                    score=float(score),
-                    unit=unit or None,
-                    direction=direction,
-                    description=description or default_description,
-                    error=error,
-                    dimensions={
-                        "variant": variant,
-                        "measurement_mode": m.measurement_mode,
-                        "intensity_source": evaluation_output.intensity.source.value,
-                        "contention": m.contention,
-                    },
-                )
-            )
-
-        for v in evaluation_output.variants:
-            m = v.measurement
-            add("Energy Consumed", m.energy_kwh * 1000, m.variant, m)
-            add("Energy per Inference", m.energy_uj_per_inference, m.variant, m)
-            add("CPU Energy", m.cpu_energy_kwh * 1000, m.variant, m)
-            add("RAM Energy", m.ram_energy_kwh * 1000, m.variant, m)
-            if m.gpu_tracked:
-                add("GPU Energy", m.gpu_energy_kwh * 1000, m.variant, m)
-            add("CO2 Emissions", m.emissions_kg * 1e6, m.variant, m)
-            add("Emissions per Inference", m.emissions_ng_per_inference, m.variant, m)
-            add("Mean Latency", m.mean_latency_ms, m.variant, m)
-            add("P95 Latency", m.p95_latency_ms, m.variant, m)
-            add("Throughput", m.throughput, m.variant, m)
-            add("Average Power", m.average_power_w, m.variant, m)
-            add("CPU Utilization", m.cpu_utilization_pct, m.variant, m)
-            add("Background CPU Load", m.background_cpu_pct, m.variant, m)
-            add("Carbon Intensity", m.carbon_intensity_g_per_kwh, m.variant, m)
-            if v.quality is not None:
-                add("Model Quality", v.quality.score, m.variant, m, description=v.quality.metric)
-
-        baseline = next((v for v in evaluation_output.variants if v.measurement.variant == "fp32"), None)
-        for v in evaluation_output.variants:
-            if baseline is None or v is baseline:
-                continue
-            m, base = v.measurement, baseline.measurement
-            if base.energy_uj_per_inference > 0:
-                savings = (
-                    (base.energy_uj_per_inference - m.energy_uj_per_inference) / base.energy_uj_per_inference * 100
-                )
-                add("Energy Savings vs FP32", savings, m.variant, m, error=contention_error(base, m))
-            if v.quality is not None and baseline.quality is not None:
-                add(
-                    "Quality Delta vs FP32",
-                    v.quality.score - baseline.quality.score,
-                    m.variant,
-                    m,
-                    description=v.quality.metric,
-                )
-
-        measurements = [v.measurement for v in evaluation_output.variants]
-        if measurements:
-            reliable = sum(not m.contention for m in measurements) / len(measurements)
-            worst = max(measurements, key=lambda m: m.background_cpu_pct)
-            results.append(
-                Measure(
-                    name="Reliable Measurements",
-                    score=reliable,
-                    unit=METRICS["Reliable Measurements"][0],
-                    direction=METRICS["Reliable Measurements"][1],
-                    description=(
-                        f"{sum(not m.contention for m in measurements)} of {len(measurements)} variants measured "
-                        f"with background CPU load under {worst.contention_threshold_pct:.0f}% "
-                        f"(highest: {worst.background_cpu_pct:.0f}% during {worst.variant})"
-                    ),
-                    # No variant: it summarises all variants, and a single row makes it a KPI card in AISC
-                    dimensions={
-                        "intensity_source": evaluation_output.intensity.source.value,
-                        "contention": reliable < 1,
-                    },
-                )
-            )
-
-        return results
+        return [
+            Measure(**{**row, "direction": MetricDirection(row["direction"])})
+            for row in measure_rows(evaluation_output, quality_name="Model Quality")
+        ]
 
     def get_metric_visualizations(self, config_data: dict) -> list[MetricVisualization]:
         def bars(metrics: list[str], title: str, description: str) -> MetricVisualization:
