@@ -18,11 +18,12 @@ from .quality import (
 )
 from .report import interpret, report_json, summary_csv
 from .result import EvaluationOutput, MeasurementResult, VariantOutput
-from .run import measure_variants
+from .run import Comparison, measure_variants
 
 __all__ = [
     "R2",
     "Accuracy",
+    "Comparison",
     "EvaluationOutput",
     "IntensitySource",
     "MeasurementResult",

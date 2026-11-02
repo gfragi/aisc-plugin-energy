@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .measure import measure
@@ -12,6 +13,14 @@ if TYPE_CHECKING:
     from .measure import TrackerSettings, Variant
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Comparison:
+    """Variants to compare and the quality metrics to score them with; the first metric is the primary one."""
+
+    variants: Sequence["Variant"]
+    quality: Sequence[QualityMetric] = field(default_factory=tuple)
 
 
 def measure_variants(

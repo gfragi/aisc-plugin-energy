@@ -3,8 +3,11 @@
     energy-footprint measure examples/sklearn_batch_sizes.py:variants --seconds 30 --out reports/
 
 TARGET is `path/to/file.py:function` or `package.module:function`. The function takes no arguments
-and returns the variants to compare, e.g. a list of `CallableVariant`s. TARGET is imported and run as
-ordinary Python code, like `python file.py`, so only point it at code you trust.
+and returns the variants to compare, e.g. a list of `CallableVariant`s, or a
+`Comparison(variants, quality=[...])` to score them with quality metrics too. TARGET is imported and run
+as ordinary Python code, like `python file.py`, so only point it at code you trust.
+
+Writes energy_summary.csv, energy_report.json, results_interpretation.md and measures.json.
 
 Carbon intensity: --intensity, else live Electricity Maps data when ELECTRICITY_MAPS_API_TOKEN and
 ELECTRICITY_MAPS_ZONE are set, else the yearly average for --country.
@@ -13,14 +16,27 @@ ELECTRICITY_MAPS_ZONE are set, else the yearly average for --country.
 import argparse
 import importlib
 import importlib.util
+import json
 import logging
 import os
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ..core import EvaluationOutput, TrackerSettings, Variant, interpret, report_json, resolve_intensity, summary_csv
+from ..core import (
+    Comparison,
+    EvaluationOutput,
+    QualityMetric,
+    TrackerSettings,
+    Variant,
+    interpret,
+    report_json,
+    resolve_intensity,
+    summary_csv,
+)
+from ..core.measures import METRICS, measure_rows
 from ..core.report import plural
 from ..core.result import CONTENTION_THRESHOLD_PCT
 from ..core.run import measure_variants
@@ -61,8 +77,11 @@ def load_target(target: str) -> Any:
     return getattr(module, name)
 
 
-def load_variants(target: str) -> list[Variant]:
-    variants = list(load_target(target)())
+def load_comparison(target: str) -> Comparison:
+    """The target's variants and quality metrics, checked."""
+    returned = load_target(target)()
+    comparison = returned if isinstance(returned, Comparison) else Comparison(list(returned))
+    variants, metrics = list(comparison.variants), list(comparison.quality)
     if not variants:
         raise ValueError(f"'{target}' returned no variants")
     for v in variants:
@@ -71,7 +90,23 @@ def load_variants(target: str) -> list[Variant]:
     names = [v.name for v in variants]
     if len(set(names)) != len(names):
         raise ValueError(f"Variant names must be unique, got {names}")
-    return variants
+    for metric in metrics:
+        if not isinstance(metric, QualityMetric):
+            raise TypeError(
+                f"'{target}' has quality {type(metric).__name__}, which is not a quality metric (needs name and score())"
+            )
+        if metric.name in METRICS:
+            raise ValueError(f"Quality metric '{metric.name}' has the name of a built-in measure; rename it")
+    metric_names = [m.name for m in metrics]
+    if len(set(metric_names)) != len(metric_names):
+        raise ValueError(f"Quality metric names must be unique, got {metric_names}")
+    return Comparison(variants, metrics)
+
+
+def measures_json(output: EvaluationOutput) -> bytes:
+    """measures.json in the AISC plugin's shape; each quality metric is a measure under its own name."""
+    now = datetime.now(UTC).isoformat()
+    return json.dumps([{**row, "time": now} for row in measure_rows(output)], indent=2, ensure_ascii=False).encode()
 
 
 def _print_table(output: EvaluationOutput) -> None:
@@ -88,6 +123,11 @@ def _print_table(output: EvaluationOutput) -> None:
     print(f"\n{'':<32}" + "".join(f"{n:>{width}}" for n in names))
     for label, value in rows:
         print(f"{label:<32}" + "".join(f"{value(v.measurement):>{width}.4g}" for v in output.variants))
+    for metric in dict.fromkeys(q.metric for v in output.variants for q in v.qualities):
+        better = next(q.higher_is_better for v in output.variants for q in v.qualities if q.metric == metric)
+        label = f"{metric} ({'higher' if better else 'lower'} is better)"
+        scores = [{q.metric: q.score for q in v.qualities}.get(metric) for v in output.variants]
+        print(f"{label:<32}" + "".join(f"{s:>{width}.4g}" if s is not None else f"{'—':>{width}}" for s in scores))
     unreliable = [v.measurement for v in output.variants if v.measurement.contention]
     for m in unreliable:
         print(
@@ -99,7 +139,7 @@ def _print_table(output: EvaluationOutput) -> None:
 
 def measure_command(args: argparse.Namespace) -> int:
     try:
-        variants = load_variants(args.target)
+        comparison = load_comparison(args.target)
     except Exception as e:  # noqa: BLE001 - any failure in the user's code is reported, not raised
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -116,17 +156,19 @@ def measure_command(args: argparse.Namespace) -> int:
     config = CliConfig(args.warmup, args.repetitions, args.seconds, args.contention_threshold)
 
     def on_pass(index: int, name: str, passes: int, elapsed: float) -> None:
-        print(f"\r  measuring {name} ({index + 1}/{len(variants)}): {passes:,} passes, {elapsed:.1f} s", end="")
+        total = len(comparison.variants)
+        print(f"\r  measuring {name} ({index + 1}/{total}): {passes:,} passes, {elapsed:.1f} s", end="")
         print(" " * 8, end="", flush=True)
 
     results = measure_variants(
-        variants,
+        comparison.variants,
         settings,
         warmup_runs=config.warmup_runs,
         repetitions=config.repetitions,
         min_duration_s=config.min_duration_seconds,
         contention_threshold_pct=config.contention_threshold_pct,
         on_pass=None if args.quiet else on_pass,
+        quality=comparison.quality,
     )
     output = EvaluationOutput(intensity, results, config, settings)
 
@@ -134,6 +176,7 @@ def measure_command(args: argparse.Namespace) -> int:
     (args.out / "results_interpretation.md").write_text(interpret(output, charts=False))
     (args.out / "energy_summary.csv").write_bytes(summary_csv(output))
     (args.out / "energy_report.json").write_bytes(report_json(output))
+    (args.out / "measures.json").write_bytes(measures_json(output))
 
     if not args.quiet:
         print()

@@ -356,8 +356,10 @@ src/energy_footprint/
 │   ├── measure.py           Workload protocol; warm-up, measured loop, CodeCarbon tracker, mode and contention
 │   ├── result.py            MeasurementResult, VariantOutput, EvaluationOutput, unit constants
 │   ├── carbon.py            carbon intensity resolution, Electricity Maps lookup
-│   ├── quality.py           accuracy / R², task detection
-│   ├── run.py               measure_variants(): build, measure and score each variant in turn
+│   ├── quality.py           QualityMetric protocol; Accuracy, R2, TaskQuality, MetricFunction; QualityResult
+│   ├── measures.py          METRICS and measure_rows(): the measures as rows (AISC names them "Model Quality",
+│   │                        the CLI by each metric), contention errors, Reliable Measurements
+│   ├── run.py               measure_variants(): build, measure and score each variant in turn; Comparison
 │   └── report.py            energy_summary.csv, energy_report.json, results_interpretation.md (INT8 verdict,
 │                            comparison of any variants, unit wording)
 ├── adapters/                what we measure: model libraries inside functions only, no AISC (same test)
@@ -368,9 +370,10 @@ src/energy_footprint/
     ├── aisc_plugin.py       the AISC plugin: inputs, settings, form logic, evaluate, metrics, charts
     ├── aisc_form.py         Pydantic config model behind the evaluation form
     ├── aisc_inputs.py       AISC input providers: CSV / Parquet → DataFrame, ONNX bytes → OnnxModel
-    └── cli.py               standalone runner: `energy-footprint measure file.py:variants` (no AISC imports)
+    └── cli.py               standalone runner: `energy-footprint measure file.py:variants` (no AISC imports);
+                             writes the three reports and measures.json
 examples/
-└── sklearn_batch_sizes.py   a scikit-learn model at three batch sizes, for the CLI
+└── sklearn_batch_sizes.py   a scikit-learn model at three batch sizes, with Accuracy and a custom metric
 scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
 ├── run_local.py             runs the plugin like the eval worker and prints a results table
