@@ -6,17 +6,31 @@ Nothing in this package imports onnxruntime or aisc_plugin_interface, and heavy 
 
 from .carbon import IntensitySource, ResolvedIntensity, resolve_intensity
 from .measure import TrackerSettings, Variant, Workload, measure
-from .quality import QualityResult, TaskType, compute_quality
+from .quality import (
+    R2,
+    Accuracy,
+    MetricFunction,
+    QualityMetric,
+    QualityResult,
+    TaskQuality,
+    TaskType,
+    compute_quality,
+)
 from .report import interpret, report_json, summary_csv
 from .result import EvaluationOutput, MeasurementResult, VariantOutput
 from .run import measure_variants
 
 __all__ = [
+    "R2",
+    "Accuracy",
     "EvaluationOutput",
     "IntensitySource",
     "MeasurementResult",
+    "MetricFunction",
+    "QualityMetric",
     "QualityResult",
     "ResolvedIntensity",
+    "TaskQuality",
     "TaskType",
     "TrackerSettings",
     "Variant",

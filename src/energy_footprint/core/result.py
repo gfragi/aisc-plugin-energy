@@ -116,10 +116,30 @@ class MeasurementResult:
         return data
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, init=False)
 class VariantOutput:
+    """One variant's measurement and its quality results; the first quality result is the primary one."""
+
     measurement: MeasurementResult
-    quality: QualityResult | None = None
+    qualities: list[QualityResult]
+
+    def __init__(
+        self,
+        measurement: MeasurementResult,
+        quality: QualityResult | None = None,
+        *,
+        qualities: list[QualityResult] | None = None,
+    ):
+        self.measurement = measurement
+        if qualities is not None:
+            self.qualities = list(qualities)
+        else:
+            self.qualities = [quality] if quality is not None else []
+
+    @property
+    def quality(self) -> QualityResult | None:
+        """The primary quality result: it fills the reports' quality fields and drives the verdicts."""
+        return self.qualities[0] if self.qualities else None
 
 
 @dataclass(slots=True)

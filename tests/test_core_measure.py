@@ -97,7 +97,7 @@ class _NamedVariant:
 
 
 def test_measure_variants_runs_each_variant_in_order():
-    from energy_footprint.core import QualityResult, TaskType, measure_variants
+    from energy_footprint.core import MetricFunction, measure_variants
 
     variants = [_NamedVariant(name) for name in ("a", "b", "c")]
     passes, measured = [], []
@@ -108,7 +108,7 @@ def test_measure_variants_runs_each_variant_in_order():
         repetitions=2,
         min_duration_s=0.0,
         on_pass=lambda index, name, n, elapsed: passes.append((index, name)),
-        score=lambda workload: QualityResult(TaskType.CLASSIFICATION, "Dummy", 1.0),
+        quality=[MetricFunction("Dummy", lambda workload: 1.0)],
         on_measured=lambda index, output: measured.append((index, output.measurement.variant)),
     )
 

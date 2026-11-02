@@ -1,14 +1,17 @@
 """Measuring a set of variants one after another: build, measure, score quality."""
 
-from collections.abc import Callable, Iterable
+import logging
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from .measure import measure
+from .quality import QualityMetric, quality_result
 from .result import CONTENTION_THRESHOLD_PCT, VariantOutput
 
 if TYPE_CHECKING:
-    from .measure import TrackerSettings, Variant, Workload
-    from .quality import QualityResult
+    from .measure import TrackerSettings, Variant
+
+logger = logging.getLogger(__name__)
 
 
 def measure_variants(
@@ -20,12 +23,13 @@ def measure_variants(
     min_duration_s: float = 5.0,
     contention_threshold_pct: float = CONTENTION_THRESHOLD_PCT,
     on_pass: Callable[[int, str, int, float], None] | None = None,
-    score: Callable[["Workload"], "QualityResult | None"] | None = None,
+    quality: Sequence[QualityMetric] = (),
     on_measured: Callable[[int, VariantOutput], None] | None = None,
 ) -> list[VariantOutput]:
-    """Measure each variant in turn.
+    """Measure each variant in turn, then score it with every quality metric (the first is the primary one).
 
-    `build()` runs before the tracker starts and `score(workload)` after it stops, so neither is measured.
+    `build()` runs before the tracker starts and the metrics after it stops, so neither is measured. A metric
+    that fails is logged and left out of that variant's results.
     Callbacks: `on_pass(index, variant name, passes, elapsed seconds)` during measurement, at most every
     0.5 s; `on_measured(index, output)` once each variant is done.
     """
@@ -46,7 +50,13 @@ def measure_variants(
             contention_threshold_pct=contention_threshold_pct,
             on_pass=pass_progress if on_pass is not None else None,
         )
-        output = VariantOutput(measurement, score(workload) if score is not None else None)
+        qualities = []
+        for metric in quality:
+            try:
+                qualities.append(quality_result(metric, workload))
+            except Exception:
+                logger.exception("Quality metric '%s' failed for variant '%s'", metric.name, variant.name)
+        output = VariantOutput(measurement, qualities=qualities)
         if on_measured is not None:
             on_measured(index, output)
         outputs.append(output)

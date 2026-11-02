@@ -16,10 +16,9 @@ from aisc_plugin_interface import (
 )
 from pydantic import ValidationError
 
-from ..adapters.onnx_tabular import OnnxModel, OnnxWorkload
+from ..adapters.onnx_tabular import OnnxModel
 from ..core.carbon import resolve_intensity
 from ..core.measure import TrackerSettings
-from ..core.quality import QualityResult
 from ..core.report import interpret, report_json, summary_csv
 from ..core.result import EvaluationOutput, MeasurementResult, VariantOutput
 from .aisc_form import FORM_UI_SCHEMA, ConfigForm
@@ -260,7 +259,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
 
     def evaluate(self, config_data: dict) -> EvaluationOutput:
         from ..adapters.onnx_tabular import OnnxVariant, quantize_int8
-        from ..core.quality import compute_quality
+        from ..core.quality import TaskQuality
         from ..core.run import measure_variants
 
         config = self.validate_config_form_data(config_data)
@@ -334,9 +333,8 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
                     measurement.contention_threshold_pct,
                 )
 
-        def score(workload: OnnxWorkload) -> QualityResult | None:
-            # After measuring, outside the tracker
-            return compute_quality(y_true, workload.predict(), config.task_type) if y_true is not None else None
+        # Scored after measuring, outside the tracker
+        quality = [TaskQuality(y_true, config.task_type)] if y_true is not None else []
 
         # build() creates each session and its feeds before the tracker starts
         output = EvaluationOutput(intensity=intensity, config=config, settings=settings)
@@ -348,7 +346,7 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             min_duration_s=config.min_duration_seconds,
             contention_threshold_pct=config.contention_threshold_pct,
             on_pass=on_pass,
-            score=score,
+            quality=quality,
             on_measured=on_measured,
         )
 

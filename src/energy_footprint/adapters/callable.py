@@ -32,9 +32,11 @@ class CallableWorkload:
         unit: str = "inference",
         count: Callable[[Any], int] = len,
         prepare: Callable[[], None] | None = None,
+        data: Any = None,
     ):
         self.fn = fn
         self._batches = batches
+        self.data = data
         self.unit = unit
         self.count = count
         self._prepare = prepare
@@ -49,6 +51,12 @@ class CallableWorkload:
     def run(self, batch: Any) -> int:
         self.fn(batch)
         return self.count(batch)
+
+    def predict(self) -> Any:
+        """`fn` over all the data at once, for quality metrics; runs outside the measurement."""
+        if self.data is None:
+            raise ValueError("This workload has no data to predict on")
+        return self.fn(self.data)
 
 
 class CallableVariant:
@@ -82,4 +90,5 @@ class CallableVariant:
             unit=self.unit,
             count=self.count,
             prepare=self.prepare,
+            data=self.data,
         )
