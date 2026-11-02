@@ -41,6 +41,10 @@ def summary_csv(output: "EvaluationOutput") -> bytes:
         row["intensity_source"] = output.intensity.source.value
         if v.quality is not None:
             row.update(quality_metric=v.quality.metric, quality_score=v.quality.score)
+        # Further metrics, only when there are several, so single-metric files keep their columns
+        for index, q in enumerate(v.qualities[1:], start=2):
+            row[f"quality_{index}_metric"] = q.metric
+            row[f"quality_{index}_score"] = q.score
         rows.append(row)
 
     buffer = io.StringIO()
@@ -61,6 +65,16 @@ def report_json(output: "EvaluationOutput") -> bytes:
                 **v.measurement.summary(),
                 "batch_latencies_s": v.measurement.batch_latencies_s,
                 "quality": None if v.quality is None else {"metric": v.quality.metric, "score": v.quality.score},
+                **(
+                    {
+                        "qualities": [
+                            {"metric": q.metric, "score": q.score, "higher_is_better": q.higher_is_better}
+                            for q in v.qualities
+                        ]
+                    }
+                    if len(v.qualities) > 1
+                    else {}
+                ),
             }
             for v in output.variants
         ],
@@ -71,9 +85,9 @@ def report_json(output: "EvaluationOutput") -> bytes:
 # Rules of thumb for the verdict. Energy differences below this are treated as no clear difference,
 # because repeated runs of the same model vary by a few percent.
 SAVINGS_CLEAR_PCT = 5.0
-# Quality drops up to this (accuracy or R²) are treated as negligible
+# Quality drops up to a metric's `negligible` (default 0.01 for accuracy or R²) are treated as negligible,
+# up to twice that as small
 QUALITY_NEGLIGIBLE = 0.01
-QUALITY_SMALL = 0.02
 # Scale for absolute figures, so tiny per-inference values become tangible
 SCALE_INFERENCES = 1_000_000_000
 SCALE_LABEL = "1B"
@@ -116,6 +130,39 @@ def _is_int8_pair(variants: list["VariantOutput"]) -> bool:
     return {v.measurement.variant for v in variants} == {"fp32", "int8"}
 
 
+def _metric_names(variants: list["VariantOutput"]) -> list[str]:
+    """Every metric scored for any variant, in first-seen order."""
+    return list(dict.fromkeys(q.metric for v in variants for q in v.qualities))
+
+
+def _quality_section(variants: list["VariantOutput"]) -> list[str]:
+    """A table of every metric per variant; only used when a run has several metrics."""
+    names = _metric_names(variants)
+    direction = {q.metric: q.higher_is_better for v in variants for q in v.qualities}
+    header = " | ".join(f"{n} ({'higher' if direction[n] else 'lower'} is better)" for n in names)
+    lines = [
+        f"The first metric, **{names[0]}**, is the primary one: it drives the comparison above.",
+        "",
+        f"| Variant | {header} |",
+        "|---|" + "---|" * len(names),
+    ]
+    for v in variants:
+        scores = {q.metric: q.score for q in v.qualities}
+        cells = " | ".join(f"{scores[n]:.4f}" if n in scores else "—" for n in names)
+        lines.append(f"| {v.measurement.variant} | {cells} |")
+    return lines
+
+
+def _missing_quality_notes(variants: list["VariantOutput"]) -> list[str]:
+    """Metrics that were scored for some variants but failed for others."""
+    notes = []
+    for name in _metric_names(variants):
+        missing = [v.measurement.variant for v in variants if name not in {q.metric for q in v.qualities}]
+        if missing:
+            notes.append(f"- **{name}** could not be scored for {', '.join(missing)} (see the log).")
+    return notes
+
+
 def _less(change_pct: float) -> str:
     """-60 -> '60% less'; -99.8 -> '500× less', since percentages near 100 hide the size of the gap."""
     ratio = 100 / (100 + change_pct) if change_pct > -100 else float("inf")
@@ -146,8 +193,13 @@ def _comparison_section(variants: list["VariantOutput"], unit: str) -> list[str]
         time_change = _pct_change(b.throughput, m.throughput) if m.throughput else 0.0
         time = f"{_more(time_change) if time_change > 0 else _less(time_change)} time"
         line = f"- **{m.variant}** uses {energy} and takes {time} per {unit}"
-        if v.quality is not None and base.quality is not None:
-            line += f"; {v.quality.metric} {v.quality.score:.4f} vs {base.quality.score:.4f}"
+        base_scores = {q.metric: q for q in base.qualities}
+        pairs = [(q, base_scores[q.metric]) for q in v.qualities if q.metric in base_scores]
+        if pairs:
+            line += "; " + ", ".join(
+                f"{q.metric} {q.score:.4f} vs {bq.score:.4f}" + ("" if q.higher_is_better else " (lower is better)")
+                for q, bq in pairs
+            )
         lines.append(line + ".")
 
     best = min(variants, key=lambda v: v.measurement.energy_uj_per_inference)
@@ -199,20 +251,27 @@ def _int8_section(base: "VariantOutput", int8: "VariantOutput") -> list[str]:
     lines = [f"{energy}, and is {_faster_or_slower(latency)} per batch."]
 
     quality_drop = None
+    negligible = QUALITY_NEGLIGIBLE
+    lower_is_better = ""
     if base.quality is not None and int8.quality is not None:
-        quality_drop = base.quality.score - int8.quality.score
+        change = int8.quality.score - base.quality.score
+        negligible = base.quality.negligible
+        # A drop is a change for the worse: down for accuracy, up for an error rate such as FNMR
+        quality_drop = -change if base.quality.higher_is_better else change
         metric = base.quality.metric
-        if quality_drop <= QUALITY_NEGLIGIBLE:
+        if not base.quality.higher_is_better:
+            lower_is_better = f" (for {metric}, lower is better, so a drop is an increase)"
+        if quality_drop <= negligible:
             impact = "a negligible change"
-        elif quality_drop <= QUALITY_SMALL:
+        elif quality_drop <= 2 * negligible:
             impact = "a small drop"
         else:
             impact = "a significant drop"
         lines.append(
-            f"{metric} goes from {base.quality.score:.4f} to {int8.quality.score:.4f} ({-quality_drop:+.2g}), {impact}."
+            f"{metric} goes from {base.quality.score:.4f} to {int8.quality.score:.4f} ({change:+.2g}), {impact}."
         )
 
-    if savings >= SAVINGS_CLEAR_PCT and (quality_drop is None or quality_drop <= QUALITY_NEGLIGIBLE):
+    if savings >= SAVINGS_CLEAR_PCT and (quality_drop is None or quality_drop <= negligible):
         verdict = "**Verdict: INT8 is worth it.** It saves energy" + (
             " without a meaningful loss in quality."
             if quality_drop is not None
@@ -235,7 +294,7 @@ def _int8_section(base: "VariantOutput", int8: "VariantOutput") -> list[str]:
     lines.append(verdict)
     lines.append(
         f"Rules of thumb: energy differences under {SAVINGS_CLEAR_PCT:.0f}% count as no clear difference, and "
-        f"quality drops up to {QUALITY_NEGLIGIBLE} as negligible."
+        f"quality drops up to {negligible:g} as negligible{lower_is_better}."
     )
     return lines
 
@@ -346,6 +405,9 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
     if len(variants) > 1 and not _is_int8_pair(variants):
         lines += ["## How the variants compare", "", *_comparison_section(variants, unit), ""]
 
+    if any(len(v.qualities) > 1 for v in variants):
+        lines += ["## Quality metrics", "", *_quality_section(variants), ""]
+
     scaled = f"{SCALE_INFERENCES:,} predictions" if inference else f"{SCALE_INFERENCES:,} {plural(unit)}"
     lines += [
         "## The numbers at scale",
@@ -379,6 +441,7 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
         + ", ".join(f"{m.variant} {m.passes:,} passes in {m.duration_s:.1f} s" for m in measurements)
         + ".",
     ]
+    lines += _missing_quality_notes(variants)
     cpu_model = str(first.hardware.get("cpu_model") or "")
     if "VirtualApple" in cpu_model:
         lines.append(
