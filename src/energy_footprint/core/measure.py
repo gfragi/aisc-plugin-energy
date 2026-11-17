@@ -6,6 +6,7 @@ import random
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from .result import CONTENTION_THRESHOLD_PCT, MeasurementResult
@@ -28,6 +29,11 @@ CPU_MODE_LABELS = {
     "cpu_load": "estimated-tdp",
     "constant": "estimated-tdp",
 }
+
+
+def utc_now() -> str:
+    """The current time in UTC as ISO 8601 with a Z suffix, e.g. 2026-11-08T17:00:00.123Z."""
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 @runtime_checkable
@@ -206,6 +212,7 @@ def measure(
     process = psutil.Process()
     latencies: list[float] = []
     passes = 0
+    started_at = utc_now()
     tracker.start()
     try:
         cpu_before = process.cpu_times()
@@ -225,6 +232,7 @@ def measure(
         machine_after = _machine_cpu_seconds(psutil.cpu_times())
     finally:
         tracker.stop()
+    ended_at = utc_now()
     if on_pass is not None:
         on_pass(passes, elapsed)
 
@@ -262,6 +270,8 @@ def measure(
         units=units,
         latency_count=latency_count,
         latency_sum_s=latency_sum,
+        started_at=started_at,
+        ended_at=ended_at,
         unit=workload.unit,
         hardware={
             "os": data.os,

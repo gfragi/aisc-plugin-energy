@@ -42,6 +42,9 @@ class MeasurementResult:
     # None = every latency is stored. Not part of the reports.
     latency_count: int | None = None
     latency_sum_s: float | None = None
+    # When the measured window started and ended (UTC, ISO 8601). Not part of the reports.
+    started_at: str | None = None
+    ended_at: str | None = None
 
     @property
     def contention(self) -> bool:
@@ -102,6 +105,8 @@ class MeasurementResult:
         data.pop("unit")
         data.pop("latency_count")
         data.pop("latency_sum_s")
+        data.pop("started_at")
+        data.pop("ended_at")
         data.update(
             inferences=self.inferences,
             energy_uj_per_inference=self.energy_uj_per_inference,
