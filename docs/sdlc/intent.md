@@ -27,6 +27,13 @@ One validated measurement method, reusable for any workload:
 - a standalone runner lets a model owner measure on their own machine and share only the reports;
 - run-to-run variance is measured and reported, not left to the user.
 
+Added 2026-11-22, with the AISC front-end in the foreground:
+
+- results reach the partner's monitoring system: the AISC plugin sends each evaluation to an external
+  endpoint (an OpenTelemetry Collector webhook) next to other tools' results;
+- LLMs can be evaluated in AISC: measured when served on the same machine, estimated per token (and
+  labelled so) when remote.
+
 ## Affected users and systems
 
 - AISC users and the UL/LIST platform team (plugin interface, report format, measure names).

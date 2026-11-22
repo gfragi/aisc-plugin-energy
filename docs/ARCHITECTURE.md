@@ -82,6 +82,8 @@ also has a description in the form, and the report lists the values each run use
 | `tracking_mode` | `process` | `process` counts only the evaluation's share of the machine; `machine` counts the whole machine. |
 | `country_iso_code` | none | Overrides the project's country for this evaluation (3-letter code, e.g. `GRC`). |
 | `carbon_intensity_g_per_kwh` | none | Overrides the carbon intensity for this evaluation. |
+| `send_to_monitoring` | `true` | Sends one event per variant to the project's monitoring endpoint, when one is set. |
+| `model_name`, `dataset_name` | none | Names used in the monitoring events; default: content fingerprints. |
 
 ### 2.3 Project settings (set once per project, all optional)
 
@@ -98,6 +100,8 @@ this flow ("How to fill in this page").
 | `energy_carbon_intensity_g_per_kwh` | variable | Your grid's carbon intensity, e.g. looked up on [Electricity Maps](https://app.electricitymaps.com). |
 | `electricity_maps_zone` | variable | Electricity Maps zone for live data, e.g. `LU`, `GR`, `DE`. |
 | `electricity_maps_api_token` | **secret** | Turns on live carbon intensity. Only works if the sandbox has internet access. |
+| `monitoring_endpoint_url` | variable | Where results are sent, e.g. an OpenTelemetry Collector webhook (`…/v1/sandbox-results`). |
+| `monitoring_api_key` | **secret** | Sent as the `X-Api-Key` header; never logged or stored in artifacts. |
 | `energy_pue` | variable | Data-centre PUE (Power Usage Effectiveness: total facility power divided by IT power). Default 1.0. |
 | `energy_cpu_power_watts` | variable | Your CPU's real power draw in watts. Used only when no hardware meter can be read, to improve the estimate. |
 
@@ -357,6 +361,7 @@ src/energy_footprint/
 │   ├── result.py            MeasurementResult, VariantOutput, EvaluationOutput, unit constants
 │   ├── carbon.py            carbon intensity resolution, Electricity Maps lookup
 │   ├── quality.py           QualityMetric protocol; Accuracy, R2, TaskQuality, MetricFunction; QualityResult
+│   ├── export.py            monitoring events (one per variant) and send_events(): POST with X-Api-Key, never raises
 │   ├── measures.py          METRICS and measure_rows(): the measures as rows (AISC names them "Model Quality",
 │   │                        the CLI by each metric), contention errors, Reliable Measurements
 │   ├── run.py               measure_variants(): build, measure and score each variant in turn; Comparison
@@ -367,7 +372,8 @@ src/energy_footprint/
 │   │                        OnnxWorkload (one unit = one predicted row), OnnxVariant ("fp32", "int8")
 │   └── callable.py          any Python function as a workload: CallableVariant(name, fn, data, ...)
 └── frontends/               where it runs
-    ├── aisc_plugin.py       the AISC plugin: inputs, settings, form logic, evaluate, metrics, charts
+    ├── aisc_plugin.py       the AISC plugin: inputs, settings, form logic, evaluate, metrics, charts,
+    │                        sending results to the project's monitoring endpoint
     ├── aisc_form.py         Pydantic config model behind the evaluation form
     ├── aisc_inputs.py       AISC input providers: CSV / Parquet → DataFrame, ONNX bytes → OnnxModel
     └── cli.py               standalone runner: `energy-footprint measure file.py:variants` (no AISC imports);

@@ -236,9 +236,58 @@ agree. The *Reliable Measurements* card should be at 100% every time.
 | **Tracking Mode** | process | *process* counts only the evaluation's share of the machine's power, which is what you want to compare models. *machine* counts everything, including idle power; use it only on a dedicated machine to measure a server's full footprint. |
 | **Country** | project setting, else LUX | Where the model will run. Sets the yearly average carbon intensity. Ignored when a carbon intensity is set. |
 | **Carbon Intensity Override** | none | Your grid's g CO2eq/kWh, if you know it better than the country average, e.g. from [Electricity Maps](https://app.electricitymaps.com). See [Getting accurate carbon numbers](#getting-accurate-carbon-numbers). |
+| **Send to Monitoring** | on | Sends the results to the project's monitoring endpoint, if one is set. See [Connect a monitoring system](#connect-a-monitoring-system). |
+| **Model Name / Dataset Name** | fingerprints | How the model and dataset are named in the monitoring system. AISC doesn't pass the plugin their names, so leave them empty only if a short fingerprint (`onnx:3f9a2c1b`, `table-500x13:91c0e4aa`) is enough to recognise them. |
 
 Country, carbon intensity, PUE and CPU power can also be set once for the whole project in the project
 settings. Values in the evaluation form override them.
+
+## Connect a monitoring system
+
+The plugin can send each evaluation's results to an external monitoring system, for example an
+OpenTelemetry Collector webhook that gathers results from many tools. Only the AISC plugin sends; the CLI
+doesn't.
+
+**Set it up once per project** (Settings → Configuration data), then select both on the plugin's config
+page:
+
+| Project setting | Kind | Example |
+|---|---|---|
+| `monitoring_endpoint_url` | Variable (String) | `http://10.100.52.117:8088/v1/sandbox-results` |
+| `monitoring_api_key` | Secret | the key the monitoring team gave you, sent as `X-Api-Key` |
+
+With *Send to Monitoring* on (the default), every evaluation then sends **one event per variant** (fp32,
+int8), linked by a run ID the plugin creates. Each event is one JSON POST:
+
+```json
+{"run_id": "6c1f…", "source": "energy-footprint", "source_version": "0.1.0",
+ "model": "credit-mlp-v2", "dataset": "credit-test", "variant": "int8",
+ "started_at": "2026-11-22T10:00:00.000Z", "ended_at": "2026-11-22T10:00:12.400Z",
+ "measurement_mode": "estimated-tdp", "intensity_source": "country-average", "reliable": true,
+ "unit": "inference",
+ "metrics": {"energy_uj_per_inference": 6.6, "emissions_ng_per_inference": 0.19,
+             "mean_latency_ms": 0.30, "throughput": 6700000, "accuracy": 0.9365,
+             "energy_savings_vs_fp32_pct": 14.2, "...": "..."}}
+```
+
+- `run_id`, `model`, `dataset`, `started_at`, `ended_at` and `metrics` are the common sandbox-results
+  fields. The other fields tell the reader how to interpret the numbers: which variant, per what unit,
+  measured or estimated, which carbon intensity source, and whether other work skewed the run.
+- `metrics` has the figures under their `energy_summary.csv` names, every quality metric under a plain key
+  (`Accuracy` → `accuracy`, `R²` → `r2`), and the INT8 saving on the INT8 event.
+- `started_at` / `ended_at` span the whole evaluation and are the same on every event of a run.
+
+**What you see.** The report gets one line under "How the numbers were obtained", e.g. "Monitoring
+export: sent 2 events … Run ID …", and the evaluation gets a `monitoring_export.json` artifact with the
+events and each one's status.
+
+**When sending fails** (wrong key, endpoint down, no network from the eval worker), the evaluation still
+succeeds with all its results. The report and the artifact say what failed. A 5xx answer, a timeout or a
+connection error is retried once; a 4xx answer is not.
+
+**Security.** The key is a project Secret: it is only sent in the `X-Api-Key` header, and never appears in
+logs, reports or artifacts. Use an `https://` URL when the monitoring system offers one; on plain HTTP the
+key travels unencrypted.
 
 ## Combining with other plugins
 

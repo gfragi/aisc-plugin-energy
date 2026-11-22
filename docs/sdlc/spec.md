@@ -66,6 +66,8 @@ time for contention; measurement-mode and intensity-source labelling. The only c
 | R5 | Variants are general | A run with three variants (e.g. batch sizes) reports all three; FP32/INT8 is one instance |
 | R6 | Quality is pluggable | A custom metric appears by its own name in measures, CSV, JSON and the interpretation report |
 | R7 | Run-to-run variance is reported | With `trials=n`, mean, std and 95% CI are reported per metric, and high variance is flagged in the interpretation report |
+| R8 | AISC results reach an external monitoring system | With a project endpoint set, an evaluation sends one event per variant (shared run ID, `X-Api-Key`); a failed send keeps the evaluation; the key is never logged or stored; without an endpoint nothing changes |
+| R9 | LLMs can be evaluated in AISC | An AISC LLM input is measured: an endpoint on the same machine with measured (whole-machine) energy, a remote endpoint with latency, tokens and a per-token energy estimate labelled as such |
 
 ## Order (one plan.md and one PR per step)
 
@@ -73,11 +75,13 @@ time for contention; measurement-mode and intensity-source labelling. The only c
 2. ONNX as the first adapter; plugin moves to `frontends/` (R2).
 3. Callable adapter and CLI (R3, R4, R5).
 4. Pluggable quality (R6).
-5. Repeated trials (R7).
+5. Repeated trials (R7). Draft plan: `plan-5-trials.md`.
 6. Later: adapter discovery via entry points (`energy_footprint.adapters`).
+7. Monitoring export from the AISC plugin (R8). Plan: `plan-export.md`. Done.
+8. LLM evaluation in AISC (R9). Next.
 
-Out of scope for now: image/text/LLM-specific adapters, separate repositories, AISC report format
-changes.
+Out of scope for now: image/text adapters, separate repositories, AISC report format changes, sending
+from the CLI.
 
 ## References
 
