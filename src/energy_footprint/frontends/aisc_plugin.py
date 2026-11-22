@@ -1,4 +1,5 @@
 import copy
+import json
 
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
@@ -41,10 +42,27 @@ PUE_SETTING = "energy_pue"
 CPU_POWER_SETTING = "energy_cpu_power_watts"
 ZONE_SETTING = "electricity_maps_zone"
 TOKEN_SECRET = "electricity_maps_api_token"
+MONITORING_URL_SETTING = "monitoring_endpoint_url"
+MONITORING_KEY_SECRET = "monitoring_api_key"
+PACKAGE_NAME = "energy-footprint"
 
 
 # Labels are all AISC shows next to each project setting dropdown, so they say what to create.
 # AISC lists the definitions bottom-up: the most common settings are at the bottom.
+@project_config(
+    MONITORING_KEY_SECRET,
+    "Monitoring API key (sent as X-Api-Key): optional, a Secret",
+    ConfigCategory.SECRETS,
+    ConfigValueType.STRING,
+    required=False,
+)
+@project_config(
+    MONITORING_URL_SETTING,
+    "Monitoring endpoint URL for the results: optional, a String such as http://host:8088/v1/sandbox-results",
+    ConfigCategory.VARIABLES,
+    ConfigValueType.STRING,
+    required=False,
+)
 @project_config(
     TOKEN_SECRET,
     "Electricity Maps API token for live intensity: optional, a Secret",
@@ -286,8 +304,56 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             on_measured=on_measured,
         )
 
+        self._export_to_monitoring(output, config, model, df)
         self._upload_reports(output)
         return output
+
+    def _export_to_monitoring(self, output: EvaluationOutput, config: ConfigForm, model: OnnxModel, df) -> None:
+        """Send one event per variant to the project's monitoring endpoint, if one is set. Never fails the run."""
+        url = (self.get_project_setting(MONITORING_URL_SETTING) or "").strip()
+        if not config.send_to_monitoring or not url:
+            return
+        import uuid
+        from importlib.metadata import PackageNotFoundError, version
+
+        import pandas as pd
+
+        from ..core.export import build_events, fingerprint, send_events
+
+        try:
+            plugin_version = version(PACKAGE_NAME)
+        except PackageNotFoundError:
+            plugin_version = "unknown"
+        run_id = str(uuid.uuid4())
+        rows, columns = df.shape
+        dataset = config.dataset_name or fingerprint(
+            f"table-{rows}x{columns}", pd.util.hash_pandas_object(df, index=True).to_numpy().tobytes()
+        )
+        events = build_events(
+            output,
+            run_id=run_id,
+            model=config.model_name or fingerprint("onnx", model.content),
+            dataset=dataset,
+            version=plugin_version,
+        )
+        result = send_events(events, url, self.get_secret(MONITORING_KEY_SECRET))
+        if result.failed:
+            output.export_note = (
+                f"{result.failed} of {len(events)} events could not be sent to {url} ({result.first_error}); "
+                f"the results here are complete. Run ID {run_id}."
+            )
+        else:
+            output.export_note = f"sent {result.sent} events to {url}, one per variant. Run ID {run_id}."
+        # What was sent and what happened, for audit; the API key is never part of it
+        record = {
+            "url": url,
+            "run_id": run_id,
+            "sent": result.sent,
+            "failed": result.failed,
+            "results": result.results,
+            "events": events,
+        }
+        self.upload_artifact("monitoring_export.json", json.dumps(record, indent=2).encode())
 
     def _number_setting(self, key: str) -> float | None:
         value = self.get_project_setting(key)

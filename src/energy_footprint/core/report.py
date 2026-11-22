@@ -442,6 +442,8 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
         + ".",
     ]
     lines += _missing_quality_notes(variants)
+    if output.export_note:
+        lines.append(f"- **Monitoring export**: {output.export_note}")
     cpu_model = str(first.hardware.get("cpu_model") or "")
     if "VirtualApple" in cpu_model:
         lines.append(

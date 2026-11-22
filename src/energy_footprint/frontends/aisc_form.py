@@ -118,13 +118,31 @@ class ConfigForm(BaseModel):
         "project setting. Use it when you know your grid or supplier, e.g. from https://app.electricitymaps.com "
         "(the yearly average for your zone).",
     )
+    send_to_monitoring: bool = Field(
+        default=True,
+        title="Send to Monitoring",
+        description="Send the results to the monitoring system set in the project settings (Monitoring endpoint "
+        "URL and API key), one event per variant. Does nothing when no endpoint is set.",
+    )
+    model_name: str | None = Field(
+        default=None,
+        title="Model Name (for monitoring)",
+        description="How the model is named in the monitoring system. Leave empty to use a short fingerprint of "
+        "the model file, e.g. onnx:3f9a2c1b.",
+    )
+    dataset_name: str | None = Field(
+        default=None,
+        title="Dataset Name (for monitoring)",
+        description="How the dataset is named in the monitoring system. Leave empty to use its size and a "
+        "fingerprint, e.g. table-500x13:91c0e4aa.",
+    )
     dataset_columns: list[str] = Field(
         default_factory=list,
         title="Dataset Columns",
         description="Filled in from the dataset; used for the Target Column dropdown.",
     )
 
-    @field_validator("target_feature", "country_iso_code", mode="before")
+    @field_validator("target_feature", "country_iso_code", "model_name", "dataset_name", mode="before")
     @classmethod
     def empty_to_none(cls, value: Any) -> Any:
         return value or None

@@ -154,3 +154,5 @@ class EvaluationOutput:
     # The run's settings, read by attribute in the reports (the AISC ConfigForm, or similar)
     config: Any = None
     settings: "TrackerSettings | None" = None
+    # One line about sending the results to a monitoring system, when that was done
+    export_note: str | None = None
