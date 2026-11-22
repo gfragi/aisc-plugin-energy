@@ -90,7 +90,7 @@ def build_feeds(session: "InferenceSession", features: "pd.DataFrame") -> Feeds:
             raise ValueError(
                 f"The model and dataset don't match: model input '{node.name}' expects {expected}, "
                 f"but the dataset has {n_columns} feature columns "
-                f"({_preview(features.columns)}; target excluded). {MISMATCH_HINT}"
+                f"({_preview(features.columns)}). {MISMATCH_HINT}"
             )
         return {node.name: _cast(features.to_numpy(), node.type)}
 

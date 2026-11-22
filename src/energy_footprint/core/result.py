@@ -156,3 +156,5 @@ class EvaluationOutput:
     settings: "TrackerSettings | None" = None
     # One line about sending the results to a monitoring system, when that was done
     export_note: str | None = None
+    # Settings that were ignored because their value can't be right (shown in the report)
+    notes: list[str] = field(default_factory=list)

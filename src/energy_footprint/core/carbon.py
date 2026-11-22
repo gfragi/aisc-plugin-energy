@@ -2,12 +2,20 @@
 
 import enum
 import logging
+import re
 from dataclasses import dataclass
 
 ELECTRICITY_MAPS_URL = "https://api.electricitymaps.com/v3/carbon-intensity/latest"
 ELECTRICITY_MAPS_TIMEOUT_S = 5.0
 
 logger = logging.getLogger(__name__)
+
+# Electricity Maps zone codes: a country code, optionally with sub-zones, e.g. GR, DE, US-CAL-CISO, IT-NO
+ZONE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,12}){0,3}$")
+
+
+def valid_zone(zone: str | None) -> bool:
+    return bool(zone) and bool(ZONE_PATTERN.match(zone.strip()))
 
 
 class IntensitySource(str, enum.Enum):
@@ -58,6 +66,13 @@ def resolve_intensity(
     if api_token:
         if not zone:
             logger.warning("Electricity Maps token is set but no zone is configured; using country average")
+        elif not valid_zone(zone):
+            # Never send the token with a value that isn't a zone, e.g. a URL picked by mistake
+            logger.warning(
+                "Electricity Maps zone %r is not a zone code (e.g. GR, DE, US-CAL-CISO); "
+                "skipping the live lookup, so the token was not sent",
+                zone[:60],
+            )
         else:
             live = fetch_live_intensity(api_token, zone)
             if live is not None:

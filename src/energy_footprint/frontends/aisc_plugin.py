@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
@@ -18,7 +19,7 @@ from aisc_plugin_interface import (
 from pydantic import ValidationError
 
 from ..adapters.onnx_tabular import OnnxModel
-from ..core.carbon import resolve_intensity
+from ..core.carbon import resolve_intensity, valid_zone
 from ..core.measure import TrackerSettings
 from ..core.measures import CONTENTION_SENSITIVE, METRICS, contention_error, measure_rows
 
@@ -45,6 +46,10 @@ TOKEN_SECRET = "electricity_maps_api_token"
 MONITORING_URL_SETTING = "monitoring_endpoint_url"
 MONITORING_KEY_SECRET = "monitoring_api_key"
 PACKAGE_NAME = "energy-footprint"
+# Column names that are almost certainly the label, for a clearer error when no target column is set
+LABEL_COLUMNS = {"target", "label", "labels", "y", "class"}
+# CodeCarbon regions are names such as "california" or "quebec"
+REGION_PATTERN = re.compile(r"^[A-Za-z][A-Za-z _-]{0,40}$")
 
 
 # Labels are all AISC shows next to each project setting dropdown, so they say what to create.
@@ -230,16 +235,15 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         features = df.drop(columns=[target]) if target else df
         y_true = df[target].to_numpy() if target else None
 
+        country, region, zone, token, notes = self._checked_settings()
         intensity = resolve_intensity(
             user_value=config.carbon_intensity_g_per_kwh or self._number_setting(INTENSITY_SETTING),
-            api_token=self.get_secret(TOKEN_SECRET),
-            zone=self.get_project_setting(ZONE_SETTING),
+            api_token=token,
+            zone=zone,
         )
         settings = TrackerSettings(
-            country_iso_code=(
-                config.country_iso_code or self.get_project_setting(COUNTRY_SETTING) or DEFAULT_COUNTRY
-            ).upper(),
-            region=self.get_project_setting(REGION_SETTING) or None,
+            country_iso_code=(config.country_iso_code or country or DEFAULT_COUNTRY).upper(),
+            region=region,
             tracking_mode=config.tracking_mode.value,
             pue=self._number_setting(PUE_SETTING) or 1.0,
             carbon_intensity_g_per_kwh=intensity.forced_g_per_kwh,
@@ -291,18 +295,27 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         quality = [TaskQuality(y_true, config.task_type)] if y_true is not None else []
 
         # build() creates each session and its feeds before the tracker starts
-        output = EvaluationOutput(intensity=intensity, config=config, settings=settings)
-        output.variants = measure_variants(
-            variants,
-            settings,
-            warmup_runs=config.warmup_runs,
-            repetitions=config.repetitions,
-            min_duration_s=config.min_duration_seconds,
-            contention_threshold_pct=config.contention_threshold_pct,
-            on_pass=on_pass,
-            quality=quality,
-            on_measured=on_measured,
-        )
+        output = EvaluationOutput(intensity=intensity, config=config, settings=settings, notes=notes)
+        try:
+            output.variants = measure_variants(
+                variants,
+                settings,
+                warmup_runs=config.warmup_runs,
+                repetitions=config.repetitions,
+                min_duration_s=config.min_duration_seconds,
+                contention_threshold_pct=config.contention_threshold_pct,
+                on_pass=on_pass,
+                quality=quality,
+                on_measured=on_measured,
+            )
+        except ValueError as e:
+            label = next((c for c in df.columns if str(c).strip().lower() in LABEL_COLUMNS), None)
+            if target is None and label is not None and "don't match" in str(e):
+                raise ValueError(
+                    f"{e} No target column is set, but the dataset has a column named '{label}', which was fed "
+                    f"to the model as a feature. Set Target Column to '{label}'."
+                ) from e
+            raise
 
         self._export_to_monitoring(output, config, model, df)
         self._upload_reports(output)
@@ -312,6 +325,9 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
         """Send one event per variant to the project's monitoring endpoint, if one is set. Never fails the run."""
         url = (self.get_project_setting(MONITORING_URL_SETTING) or "").strip()
         if not config.send_to_monitoring or not url:
+            return
+        if not url.startswith(("http://", "https://")):
+            output.notes.append(f"Monitoring endpoint '{url[:60]}' is not an http(s) URL; nothing was sent.")
             return
         import uuid
         from importlib.metadata import PackageNotFoundError, version
@@ -354,6 +370,45 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
             "events": events,
         }
         self.upload_artifact("monitoring_export.json", json.dumps(record, indent=2).encode())
+
+    def _checked_settings(self) -> tuple[str | None, str | None, str | None, str | None, list[str]]:
+        """Country, region, Electricity Maps zone and token from the project, with impossible values dropped.
+
+        A project setting dropdown can point at any value of the right type, e.g. the monitoring URL picked as
+        the country. Such values are ignored with a note in the report, and a secret is never sent to a service
+        it wasn't meant for.
+        """
+        notes = []
+
+        def shown(value: object) -> str:
+            text = str(value)
+            return text if len(text) <= 60 else text[:57] + "..."
+
+        country = (self.get_project_setting(COUNTRY_SETTING) or "").strip() or None
+        if country is not None and not (len(country) == 3 and country.isalpha()):
+            notes.append(f"Country '{shown(country)}' is not a 3-letter country code; {DEFAULT_COUNTRY} was used.")
+            country = None
+        region = (self.get_project_setting(REGION_SETTING) or "").strip() or None
+        if region is not None and not REGION_PATTERN.match(region):
+            notes.append(f"Region '{shown(region)}' is not a region name; no region was used.")
+            region = None
+        zone = (self.get_project_setting(ZONE_SETTING) or "").strip() or None
+        token = self.get_secret(TOKEN_SECRET)
+        if zone is not None and not valid_zone(zone):
+            notes.append(
+                f"Electricity Maps zone '{shown(zone)}' is not a zone code (e.g. GR); "
+                "no live lookup was made and the token was not sent."
+            )
+            zone = None
+        if token and token == self.get_secret(MONITORING_KEY_SECRET):
+            notes.append(
+                "The Electricity Maps token is the same secret as the monitoring API key, so it was not sent to "
+                "Electricity Maps. Check which secret each project setting points to."
+            )
+            token = None
+        for note in notes:
+            self.logger.warning("Setting ignored: %s", note)
+        return country, region, zone, token, notes
 
     def _number_setting(self, key: str) -> float | None:
         value = self.get_project_setting(key)
