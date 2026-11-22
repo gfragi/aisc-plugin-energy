@@ -7,14 +7,21 @@ so a collector that flattens the body (`metrics.energy_uj_per_inference`) gets c
 """
 
 import hashlib
+import json
+import logging
 import re
 import unicodedata
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .result import EvaluationOutput
 
+logger = logging.getLogger(__name__)
+
 SOURCE = "energy-footprint"
+API_KEY_HEADER = "X-Api-Key"
+DEFAULT_TIMEOUT_S = 10.0
 
 # Per-variant figures sent as metrics, by their report (CSV) names
 METRIC_KEYS = (
@@ -87,3 +94,70 @@ def build_events(
             }
         )
     return events
+
+
+@dataclass
+class ExportResult:
+    """What happened to each event; never contains the API key."""
+
+    url: str
+    results: list[dict[str, Any]] = field(default_factory=list)  # per event: variant, status, error
+
+    @property
+    def sent(self) -> int:
+        return sum(r["error"] is None for r in self.results)
+
+    @property
+    def failed(self) -> int:
+        return len(self.results) - self.sent
+
+    @property
+    def first_error(self) -> str | None:
+        return next((r["error"] for r in self.results if r["error"] is not None), None)
+
+
+def send_events(
+    events: list[dict[str, Any]],
+    url: str,
+    api_key: str | None,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_S,
+) -> ExportResult:
+    """POST each event as JSON, with the API key in the X-Api-Key header. Never raises.
+
+    A connection error, a timeout or a 5xx answer is retried once; a 4xx answer is not (the request is wrong
+    or not allowed, so retrying wouldn't help). The key is sent only in the header: it is never logged and
+    never part of the result.
+    """
+    import requests
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers[API_KEY_HEADER] = api_key
+    result = ExportResult(url=url)
+    for event in events:
+        status, error = None, None
+        for attempt in range(2):
+            try:
+                response = requests.post(url, data=json.dumps(event), headers=headers, timeout=timeout)
+                status = response.status_code
+                error = None if response.ok else f"HTTP {status}"
+                if response.ok or status < 500:
+                    break
+            except requests.RequestException as e:
+                # The exception names the URL and the failure, not the headers
+                status, error = None, f"{type(e).__name__}: {e}"
+            if attempt == 0:
+                logger.info("Retrying the monitoring export of variant '%s' after: %s", event.get("variant"), error)
+        result.results.append({"variant": event.get("variant"), "status": status, "error": error})
+    if result.failed:
+        logger.warning(
+            "Monitoring export to %s: %d of %d events failed (first error: %s)",
+            url,
+            result.failed,
+            len(result.results),
+            result.first_error,
+        )
+    else:
+        logger.info("Monitoring export to %s: sent %d events", url, result.sent)
+    return result

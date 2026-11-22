@@ -113,3 +113,93 @@ def test_measure_records_the_measured_window_in_utc():
     assert ISO_UTC.match(m.started_at) and ISO_UTC.match(m.ended_at)
     assert m.started_at < m.ended_at
     assert "started_at" not in m.summary() and "ended_at" not in m.summary()
+
+
+# ---------------------------------------------------------------- sending, against a local test server
+
+import logging
+import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from energy_footprint.core.export import send_events
+
+KEY = "test-key-not-real"
+
+
+@pytest.fixture
+def server():
+    """A local endpoint that records requests and answers with the statuses queued in `server.statuses`."""
+    received, statuses = [], []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append({"path": self.path, "headers": dict(self.headers), "body": json.loads(body)})
+            status = statuses.pop(0) if statuses else 200
+            if status == "slow":
+                time.sleep(1.0)
+                status = 200
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    httpd.url = f"http://127.0.0.1:{httpd.server_port}/v1/sandbox-results"
+    httpd.received, httpd.statuses = received, statuses
+    yield httpd
+    httpd.shutdown()
+
+
+def test_each_event_is_posted_with_the_key_header(server):
+    events = _events()
+    result = send_events(events, server.url, KEY)
+
+    assert (result.sent, result.failed) == (2, 0)
+    assert [r["body"] for r in server.received] == events
+    assert all(r["path"] == "/v1/sandbox-results" for r in server.received)
+    assert all(r["headers"]["X-Api-Key"] == KEY for r in server.received)
+    assert all(r["headers"]["Content-Type"] == "application/json" for r in server.received)
+
+
+def test_server_errors_are_retried_once_and_client_errors_are_not(server):
+    server.statuses.extend([503, 200, 401])
+    result = send_events(_events(), server.url, KEY)
+
+    assert [r["status"] for r in result.results] == [200, 401]
+    assert len(server.received) == 3  # fp32 twice (503, then 200), int8 once (401, not retried)
+    assert (result.sent, result.failed) == (1, 1) and result.first_error == "HTTP 401"
+
+
+def test_unreachable_and_slow_endpoints_fail_without_raising(server):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        closed_port = s.getsockname()[1]
+    unreachable = send_events(_events(), f"http://127.0.0.1:{closed_port}/x", KEY, timeout=1)
+    assert unreachable.failed == 2 and "ConnectionError" in unreachable.first_error
+
+    server.statuses.extend(["slow", "slow"])
+    slow = send_events(_events()[:1], server.url, KEY, timeout=0.2)
+    assert slow.failed == 1 and "Timeout" in slow.first_error
+
+
+def test_the_key_is_never_logged_or_returned(server, caplog):
+    server.statuses.extend([500, 500])
+    with caplog.at_level(logging.DEBUG):
+        result = send_events(_events()[:1], server.url, KEY)
+
+    assert result.failed == 1
+    assert KEY not in caplog.text
+    assert KEY not in json.dumps(result.results) and KEY not in result.url
+
+
+def test_no_key_sends_no_key_header(server):
+    send_events(_events()[:1], server.url, None)
+    assert "X-Api-Key" not in server.received[0]["headers"]
