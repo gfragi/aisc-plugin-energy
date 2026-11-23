@@ -39,6 +39,7 @@ def summary_csv(output: "EvaluationOutput") -> bytes:
         row = v.measurement.summary()
         row.pop("hardware")
         row["intensity_source"] = output.intensity.source.value
+        row.update(_extra_fields(v, flat=True))
         if v.quality is not None:
             row.update(quality_metric=v.quality.metric, quality_score=v.quality.score)
         # Further metrics, only when there are several, so single-metric files keep their columns
@@ -54,6 +55,25 @@ def summary_csv(output: "EvaluationOutput") -> bytes:
     return buffer.getvalue().encode()
 
 
+def _extra_fields(v: "VariantOutput", *, flat: bool) -> dict[str, Any]:
+    """Idle baseline, estimate basis and adapter details, only when a run has them (AISC ONNX runs don't)."""
+    m = v.measurement
+    extra: dict[str, Any] = {}
+    if m.idle_power_w is not None:
+        extra.update(idle_power_w=m.idle_power_w, idle_cpu_pct=m.idle_cpu_pct)
+    if m.estimate_basis is not None:
+        if flat:
+            extra.update({f"estimate_{k}": val for k, val in m.estimate_basis.items() if k != "description"})
+        else:
+            extra["estimate_basis"] = m.estimate_basis
+    if v.details:
+        if flat:
+            extra.update({k: (", ".join(val) if isinstance(val, list) else val) for k, val in v.details.items()})
+        else:
+            extra["details"] = v.details
+    return extra
+
+
 def report_json(output: "EvaluationOutput") -> bytes:
     """energy_report.json: the summary plus every batch latency and the hardware details."""
     report = {
@@ -64,6 +84,7 @@ def report_json(output: "EvaluationOutput") -> bytes:
             {
                 **v.measurement.summary(),
                 "batch_latencies_s": v.measurement.batch_latencies_s,
+                **_extra_fields(v, flat=False),
                 "quality": None if v.quality is None else {"metric": v.quality.metric, "score": v.quality.score},
                 **(
                     {
@@ -100,6 +121,8 @@ MODE_EXPLANATIONS = {
     "estimated-tdp": "estimated from CPU load and the CPU's rated power (TDP), because no hardware energy "
     "counters were visible",
     "estimated-user-power": "estimated from CPU load and the CPU power set in the project settings",
+    "estimated-per-token": "estimated per output token from a model of the serving hardware, not measured",
+    "estimated-per-request": "estimated per request from a model of the serving hardware, not measured",
 }
 
 INTENSITY_EXPLANATIONS = {
@@ -214,7 +237,21 @@ def _comparison_section(variants: list["VariantOutput"], unit: str) -> list[str]
     return lines
 
 
+def _estimate_reliability(measurements: list[MeasurementResult]) -> list[str]:
+    return [
+        (
+            "**Energy and emissions are estimates, not measurements** (see below), so other work on this "
+            "machine doesn't affect them. Latency and throughput are measured, and include the network and "
+            "the endpoint's own load at the time."
+        )
+    ]
+
+
 def _reliability_section(measurements: list[MeasurementResult]) -> list[str]:
+    if all(m.estimate_basis is not None for m in measurements):
+        return _estimate_reliability(measurements)
+    if all(m.idle_cpu_pct is not None for m in measurements):
+        return _idle_reliability(measurements)
     contended = [m for m in measurements if m.contention]
     threshold = measurements[0].contention_threshold_pct
     if not contended:
@@ -235,6 +272,79 @@ def _reliability_section(measurements: list[MeasurementResult]) -> list[str]:
             "Re-run this evaluation when no other evaluation or plugin is running."
         ),
     ]
+
+
+def _idle_reliability(measurements: list[MeasurementResult]) -> list[str]:
+    """Work that ran in another process on this machine: contention is judged on the idle machine."""
+    contended = [m for m in measurements if m.contention]
+    threshold = measurements[0].contention_threshold_pct
+    if not contended:
+        highest = max(m.background_cpu_pct for m in measurements)
+        return [
+            (
+                f"**Reliable.** Before measuring, with no requests, the machine used at most {highest:.0f}% of its "
+                f"CPU (threshold {threshold:.0f}%), so little other work was running."
+            )
+        ]
+    loads = ", ".join(f"{m.background_cpu_pct:.0f}% before {m.variant}" for m in contended)
+    return [
+        (
+            f"> ⚠️ **Not reliable.** The machine was already busy before measuring ({loads}; threshold "
+            f"{threshold:.0f}%). The whole machine's energy is measured, so that other work is counted too. "
+            "Re-run when nothing else is running."
+        ),
+    ]
+
+
+def _estimate_section(measurements: list[MeasurementResult]) -> list[str]:
+    """How estimated energy was obtained: the method and every input, per variant."""
+    lines = [
+        (
+            "> ⚠️ The work ran where this machine can't measure it (for example a remote endpoint), so **energy "
+            "and emissions are estimated from a model of the serving hardware**. Treat them as an order of "
+            "magnitude, and compare variants only when they were estimated the same way."
+        ),
+        "",
+    ]
+    for m in measurements:
+        basis = m.estimate_basis
+        if basis is None:
+            continue
+        lines.append(f"**{m.variant}**: {basis.get('description', 'estimated')}")
+        lines.append("")
+        inputs = {k: val for k, val in basis.items() if k != "description"}
+        if inputs:
+            lines += ["| Input | Value |", "|---|---|"]
+            lines += [f"| {k.replace('_', ' ')} | {val} |" for k, val in inputs.items()]
+            lines.append("")
+    return lines
+
+
+def _details_line(variants: list["VariantOutput"]) -> list[str]:
+    parts = []
+    for v in variants:
+        if not v.details:
+            continue
+        counts = [f"{val:,} {k.replace('_', ' ')}" for k, val in v.details.items() if isinstance(val, int | float)]
+        names = [", ".join(val) for k, val in v.details.items() if isinstance(val, list) and val]
+        text = ", ".join(counts) + (f" (served by {'; '.join(names)})" if names else "")
+        parts.append(f"{v.measurement.variant}: {text}")
+    return [f"- **Counted in the measured requests**: {'; '.join(parts)}."] if parts else []
+
+
+def _idle_line(measurements: list[MeasurementResult]) -> list[str]:
+    lines = []
+    for m in measurements:
+        if m.idle_power_w is None:
+            continue
+        total_j = m.energy_kwh * 3_600_000
+        share = m.idle_power_w * m.duration_s / total_j * 100 if total_j > 0 else 0.0
+        lines.append(
+            f"- **Idle baseline** ({m.variant}): before measuring, the machine drew {m.idle_power_w:.1f} W and "
+            f"used {m.idle_cpu_pct:.0f}% of its CPU with no requests. Whole-machine energy includes this idle "
+            f"draw: about {share:.0f}% of the measured energy."
+        )
+    return lines
 
 
 def _int8_section(base: "VariantOutput", int8: "VariantOutput") -> list[str]:
@@ -304,9 +414,18 @@ def _variant_row(v: "VariantOutput") -> str:
     energy_wh = m.energy_uj_per_inference * SCALE_INFERENCES / KWH_TO_UJ * 1000
     emissions_g = m.emissions_ng_per_inference * SCALE_INFERENCES / 1e9
     quality = f"{v.quality.score:.4f}" if v.quality is not None else "—"
+    per_unit = m.energy_uj_per_inference
+    energy = f"{per_unit:.3g} µJ"
+    latency = f"{m.mean_latency_ms:.3g} ms"
+    # Per-token or per-request work (e.g. an LLM) takes joules and seconds; inference rows keep their units
+    if m.unit != "inference":
+        if per_unit >= 1e3:
+            energy = f"{per_unit / 1e6:.3g} J"
+        if m.mean_latency_ms >= 1000:
+            latency = f"{m.mean_latency_ms / 1000:.3g} s"
     return (
-        f"| {m.variant} | {m.energy_uj_per_inference:.3g} µJ | {energy_wh:.3g} Wh | {emissions_g:.3g} g "
-        f"| {m.mean_latency_ms:.3g} ms | {m.throughput:,.0f} | {quality} |"
+        f"| {m.variant} | {energy} | {energy_wh:.3g} Wh | {emissions_g:.3g} g "
+        f"| {latency} | {m.throughput:,.0f} | {quality} |"
     )
 
 
@@ -322,6 +441,23 @@ def _settings_section(output: "EvaluationOutput") -> list[str]:
         return hasattr(config, name)
 
     rows = []
+    if has("location"):
+        rows.append(
+            (
+                "Where the model runs",
+                getattr(config.location, "value", config.location),
+                "same machine: energy measured; remote: estimated",
+            )
+        )
+    if has("prompt_template"):
+        template = str(config.prompt_template).replace("|", "\\|").replace("\n", " ")
+        rows.append(("Prompt template", f"`{template[:80]}`", "what each request asks"))
+    if has("max_tokens"):
+        rows.append(("Max output tokens", str(config.max_tokens), "longer answers cost more per request"))
+    if has("functional_unit"):
+        rows.append(
+            ("Functional unit", getattr(config.functional_unit, "value", config.functional_unit), "what 'per' means")
+        )
     if has("target_feature"):
         rows.append(("Target column", config.target_feature or "none (no quality check)", "enables model quality"))
     if has("compare_int8"):
@@ -339,6 +475,10 @@ def _settings_section(output: "EvaluationOutput") -> list[str]:
                 "longer runs give steadier energy readings",
             )
         )
+    if has("warmup_requests"):
+        rows.append(("Warm-up requests", str(config.warmup_requests), "excluded from the measurement"))
+    if has("idle_baseline_seconds") and m.estimate_basis is None:
+        rows.append(("Idle baseline", f"{config.idle_baseline_seconds:g} s", "machine load before measuring"))
     if has("contention_threshold_pct"):
         rows.append(
             ("Contention threshold", f"{config.contention_threshold_pct:g}%", "above it, results are unreliable")
@@ -362,7 +502,7 @@ def _settings_section(output: "EvaluationOutput") -> list[str]:
         "",
     ]
     tips = []
-    if has("min_duration_seconds") and config.min_duration_seconds < 30:
+    if has("min_duration_seconds") and config.min_duration_seconds < 30 and m.estimate_basis is None:
         tips.append(
             f"The minimum time was {config.min_duration_seconds:g} s: fine for a quick check, but use 30-60 s "
             "for numbers you will report."
@@ -395,7 +535,10 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
     base = next((v for v in variants if v.measurement.variant == "fp32"), None)
     int8 = next((v for v in variants if v.measurement.variant == "int8"), None)
 
-    lines = ["# What these results mean", "", "## Can you trust them?", ""]
+    lines = ["# What these results mean", ""]
+    if any(m.estimate_basis is not None for m in measurements):
+        lines += ["## Estimated, not measured", "", *_estimate_section(measurements)]
+    lines += ["## Can you trust them?", ""]
     lines += _reliability_section(measurements)
     lines += [""]
 
@@ -426,7 +569,7 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
         f"- **Energy** was {MODE_EXPLANATIONS.get(first.measurement_mode, first.measurement_mode)}."
         + (
             " Treat absolute values as estimates; comparisons between variants mostly reflect run time and CPU load."
-            if first.measurement_mode.startswith("estimated")
+            if first.measurement_mode.startswith("estimated") and first.estimate_basis is None
             else ""
         ),
         (
@@ -438,15 +581,20 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
             if inference
             else "- After warm-up, each variant repeated its batches: "
         )
-        + ", ".join(f"{m.variant} {m.passes:,} passes in {m.duration_s:.1f} s" for m in measurements)
+        + ", ".join(
+            f"{m.variant} {m.passes:,} {'pass' if m.passes == 1 and not inference else 'passes'} in {m.duration_s:.1f} s"
+            for m in measurements
+        )
         + ".",
     ]
+    lines += _idle_line(measurements)
+    lines += _details_line(variants)
     lines += _missing_quality_notes(variants)
     if output.export_note:
         lines.append(f"- **Monitoring export**: {output.export_note}")
     lines += [f"- **Setting ignored**: {note}" for note in output.notes]
     cpu_model = str(first.hardware.get("cpu_model") or "")
-    if "VirtualApple" in cpu_model:
+    if "VirtualApple" in cpu_model and first.estimate_basis is None:
         lines.append(
             "- The CPU reports as *VirtualApple*: the eval worker ran x86 code under emulation on Apple "
             "Silicon. Latency and energy differ from native hardware, and the INT8 vs FP32 comparison may "

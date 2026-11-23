@@ -37,6 +37,33 @@ METRIC_KEYS = (
     "background_cpu_pct",
     "carbon_intensity_g_per_kwh",
 )
+# Per-unit runs (unit other than "inference", e.g. LLM tokens or requests) are sent in their own units, named
+# after the unit: energy_j_per_token, emissions_ug_per_token, tokens_per_s, mean_latency_s, ...
+DETAIL_KEYS = ("requests", "input_tokens", "output_tokens")
+
+
+def _per_unit_metrics(v: Any) -> dict[str, float]:
+    m = v.measurement
+    unit = m.unit
+    units = unit + ("es" if unit.endswith(("s", "x", "ch", "sh")) else "s")
+    metrics = {
+        f"energy_j_per_{unit}": m.energy_kwh * 3_600_000 / m.inferences if m.inferences else 0.0,
+        f"emissions_ug_per_{unit}": m.emissions_kg * 1e9 / m.inferences if m.inferences else 0.0,
+        "energy_kwh": m.energy_kwh,
+        "emissions_kg": m.emissions_kg,
+        "mean_latency_s": m.mean_latency_ms / 1000,
+        "p95_latency_s": m.p95_latency_ms / 1000,
+        f"{units}_per_s": m.throughput,
+        "carbon_intensity_g_per_kwh": m.carbon_intensity_g_per_kwh,
+    }
+    if m.estimate_basis is None:
+        metrics.update(average_power_w=m.average_power_w, background_cpu_pct=m.background_cpu_pct)
+        if m.idle_power_w is not None:
+            metrics["idle_power_w"] = m.idle_power_w
+    for key in DETAIL_KEYS:
+        if isinstance(v.details.get(key), int | float):
+            metrics[key] = v.details[key]
+    return {k: float(val) for k, val in metrics.items()}
 
 
 def slug(name: str) -> str:
@@ -68,31 +95,43 @@ def build_events(
     events = []
     for v in output.variants:
         m = v.measurement
-        summary = m.summary()
-        metrics: dict[str, Any] = {key: float(summary[key]) for key in METRIC_KEYS}
+        if m.unit == "inference":
+            summary = m.summary()
+            metrics: dict[str, Any] = {key: float(summary[key]) for key in METRIC_KEYS}
+        else:
+            metrics = _per_unit_metrics(v)
         for q in v.qualities:
             key = slug(q.metric)
             metrics[f"quality_{key}" if key in metrics else key] = float(q.score)
-        if baseline is not None and m is not baseline and baseline.energy_uj_per_inference > 0:
+        if (
+            baseline is not None
+            and m is not baseline
+            and baseline.energy_uj_per_inference > 0
+            and m.unit == "inference"
+        ):
             saved = baseline.energy_uj_per_inference - m.energy_uj_per_inference
             metrics["energy_savings_vs_fp32_pct"] = saved / baseline.energy_uj_per_inference * 100
-        events.append(
-            {
-                "run_id": run_id,
-                "source": source,
-                "source_version": version,
-                "model": model,
-                "dataset": dataset,
-                "variant": m.variant,
-                "started_at": min(starts) if starts else None,
-                "ended_at": max(ends) if ends else None,
-                "measurement_mode": m.measurement_mode,
-                "intensity_source": output.intensity.source.value,
-                "reliable": not m.contention,
-                "unit": m.unit,
-                "metrics": metrics,
+        event = {
+            "run_id": run_id,
+            "source": source,
+            "source_version": version,
+            "model": model,
+            "dataset": dataset,
+            "variant": m.variant,
+            "started_at": min(starts) if starts else None,
+            "ended_at": max(ends) if ends else None,
+            "measurement_mode": m.measurement_mode,
+            "intensity_source": output.intensity.source.value,
+            "reliable": not m.contention,
+            "unit": m.unit,
+            "metrics": metrics,
+        }
+        if m.estimate_basis is not None:
+            # Plain values only, so the collector's flattening gives estimate_basis.method etc.
+            event["estimate_basis"] = {
+                k: val for k, val in m.estimate_basis.items() if isinstance(val, str | int | float | bool)
             }
-        )
+        events.append(event)
     return events
 
 

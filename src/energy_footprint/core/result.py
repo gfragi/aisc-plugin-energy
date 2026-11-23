@@ -137,6 +137,9 @@ class VariantOutput:
 
     measurement: MeasurementResult
     qualities: list[QualityResult]
+    # Counts an adapter reports beyond the measurement, e.g. {"requests": 20, "input_tokens": 312} for an LLM.
+    # Plain numbers and strings; added to the reports only when there are any.
+    details: dict[str, Any]
 
     def __init__(
         self,
@@ -144,8 +147,10 @@ class VariantOutput:
         quality: QualityResult | None = None,
         *,
         qualities: list[QualityResult] | None = None,
+        details: dict[str, Any] | None = None,
     ):
         self.measurement = measurement
+        self.details = dict(details or {})
         if qualities is not None:
             self.qualities = list(qualities)
         else:

@@ -188,3 +188,149 @@ def measure_rows(output: "EvaluationOutput", *, quality_name: str | None = None)
             }
         )
     return rows
+
+
+# ---- Per-token / per-request runs (e.g. an LLM endpoint) ----
+
+# Per-unit energy in J and emissions in µg CO2eq: an LLM output token takes about 0.1-10 J, a request
+# 10-1000 J. Latencies are per request, in seconds.
+PER_UNIT_METRICS: dict[str, tuple[str, str, str]] = {
+    "Energy Consumed": ("Wh", LOWER, "Total energy over all measured requests"),
+    "Energy per {Unit}": ("J", LOWER, "Energy per {unit}"),
+    "CO2 Emissions": ("mg CO2eq", LOWER, "Total emissions over all measured requests"),
+    "Emissions per {Unit}": ("µg CO2eq", LOWER, "Emissions per {unit}"),
+    "Mean Latency": ("s", LOWER, "Mean time per request"),
+    "P95 Latency": ("s", LOWER, "95th percentile time per request"),
+    "Throughput": ("{units}/s", HIGHER, "{Units} per second of request time"),
+    "Requests": ("", NEUTRAL, "Measured requests"),
+    "Output Tokens": ("tokens", NEUTRAL, "Tokens generated in the measured requests"),
+    "Input Tokens": ("tokens", NEUTRAL, "Prompt tokens sent in the measured requests"),
+    "Average Power": ("W", LOWER, "Mean power draw of the whole machine during measurement"),
+    "Idle Baseline Power": ("W", NEUTRAL, "Power draw of the machine before measuring, with no requests"),
+    "Background CPU Load": ("percent", LOWER, "Machine CPU use before measuring, with no requests"),
+    "Carbon Intensity": ("g CO2eq/kWh", NEUTRAL, "Grid carbon intensity used for emissions"),
+    "Reliable Measurements": (
+        "%",
+        HIGHER,
+        "Share of variants measured while other work stayed under the contention threshold",
+    ),
+}
+PER_UNIT_CONTENTION_SENSITIVE = {
+    "Energy Consumed",
+    "Energy per {Unit}",
+    "CO2 Emissions",
+    "Emissions per {Unit}",
+    "Mean Latency",
+    "P95 Latency",
+    "Throughput",
+    "Average Power",
+}
+# Only meaningful when energy was measured on this machine
+MEASURED_ONLY = {"Average Power", "Idle Baseline Power", "Background CPU Load", "Reliable Measurements"}
+# Detail keys (VariantOutput.details) reported as measures
+DETAIL_METRICS = {"requests": "Requests", "output_tokens": "Output Tokens", "input_tokens": "Input Tokens"}
+
+
+def _plural(unit: str) -> str:
+    return unit + ("es" if unit.endswith(("s", "x", "ch", "sh")) else "s")
+
+
+def _for_unit(text: str, unit: str) -> str:
+    return text.format(unit=unit, Unit=unit.capitalize(), units=_plural(unit), Units=_plural(unit).capitalize())
+
+
+def per_unit_metric_names(unit: str, *, measured: bool) -> list[str]:
+    """The measure names of a per-unit run, e.g. "Energy per Token", in table order."""
+    return [_for_unit(n, unit) for n in PER_UNIT_METRICS if measured or n not in MEASURED_ONLY]
+
+
+def is_estimated(m: "MeasurementResult") -> bool:
+    return m.estimate_basis is not None
+
+
+def per_unit_measure_rows(output: "EvaluationOutput") -> list[dict[str, Any]]:
+    """The measures of a per-token or per-request run, rows shaped as in measure_rows().
+
+    Estimated runs (core.estimate) say so in each energy and emissions description and leave out what only a
+    measurement on this machine has (power, background load, reliability).
+    """
+    rows: list[dict[str, Any]] = []
+
+    def add(template: str, score: float, m: "MeasurementResult", description: str | None = None) -> None:
+        unit_text, direction, default_description = PER_UNIT_METRICS[template]
+        error = contention_error(m) if template in PER_UNIT_CONTENTION_SENSITIVE else None
+        rows.append(
+            {
+                "name": _for_unit(template, m.unit),
+                "score": float(score),
+                "unit": _for_unit(unit_text, m.unit) or None,
+                "direction": direction,
+                "description": description or _for_unit(default_description, m.unit),
+                "error": error,
+                "dimensions": {
+                    "variant": m.variant,
+                    "measurement_mode": m.measurement_mode,
+                    "intensity_source": output.intensity.source.value,
+                    "contention": m.contention,
+                },
+            }
+        )
+
+    for v in output.variants:
+        m = v.measurement
+        estimated = is_estimated(m)
+        label = " (estimated, not measured)" if estimated else ""
+
+        def described(template: str, m: "MeasurementResult" = m, label: str = label) -> str:
+            return _for_unit(PER_UNIT_METRICS[template][2], m.unit) + label
+
+        per_unit_j = m.energy_kwh * 3_600_000 / m.inferences if m.inferences else 0.0
+        per_unit_ug = m.emissions_kg * 1e9 / m.inferences if m.inferences else 0.0
+        add("Energy Consumed", m.energy_kwh * 1000, m, described("Energy Consumed"))
+        add("Energy per {Unit}", per_unit_j, m, described("Energy per {Unit}"))
+        add("CO2 Emissions", m.emissions_kg * 1e6, m, described("CO2 Emissions"))
+        add("Emissions per {Unit}", per_unit_ug, m, described("Emissions per {Unit}"))
+        add("Mean Latency", m.mean_latency_ms / 1000, m)
+        add("P95 Latency", m.p95_latency_ms / 1000, m)
+        add("Throughput", m.throughput, m)
+        for key, name in DETAIL_METRICS.items():
+            if isinstance(v.details.get(key), int | float):
+                add(name, v.details[key], m)
+        if not estimated:
+            add("Average Power", m.average_power_w, m)
+            if m.idle_power_w is not None:
+                add("Idle Baseline Power", m.idle_power_w, m)
+            add(
+                "Background CPU Load",
+                m.background_cpu_pct,
+                m,
+                None if m.idle_cpu_pct is not None else METRICS["Background CPU Load"][2],
+            )
+        add("Carbon Intensity", m.carbon_intensity_g_per_kwh, m)
+
+    measured = [v.measurement for v in output.variants if not is_estimated(v.measurement)]
+    if measured:
+        reliable = sum(not m.contention for m in measured) / len(measured)
+        worst = max(measured, key=lambda m: m.background_cpu_pct)
+        unit_text, direction, _ = PER_UNIT_METRICS["Reliable Measurements"]
+        rows.append(
+            {
+                "name": "Reliable Measurements",
+                "score": reliable,
+                "unit": unit_text,
+                "direction": direction,
+                "description": (
+                    f"{sum(not m.contention for m in measured)} of {len(measured)} variants measured with "
+                    + (
+                        f"the machine's idle CPU use under {worst.contention_threshold_pct:.0f}% "
+                        f"(highest: {worst.background_cpu_pct:.0f}% before {worst.variant})"
+                        if worst.idle_cpu_pct is not None
+                        else f"background CPU load under {worst.contention_threshold_pct:.0f}% "
+                        f"(highest: {worst.background_cpu_pct:.0f}% during {worst.variant})"
+                    )
+                ),
+                "error": None,
+                "dimensions": {"intensity_source": output.intensity.source.value, "contention": reliable < 1},
+            }
+        )
+    return rows

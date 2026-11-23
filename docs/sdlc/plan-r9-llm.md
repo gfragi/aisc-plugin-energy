@@ -99,19 +99,22 @@ shared mixin, with no behaviour change.
 - `core/carbon.py`: `country_average_g_per_kwh(country, region)` reads CodeCarbon's bundled data, so
   an estimate gets emissions without a tracker.
 - `core/measures.py`:
-  - a second metric table, `LLM_METRICS`, holds the new plugin's contract. `METRICS` and its rows don't
-    change.
-  - `LLM_METRICS` holds: Energy Consumed (Wh), Energy per Token or Energy per Request (J), CO2 Emissions
-    (mg CO2eq), Emissions per Token or Emissions per Request (mg CO2eq), Mean and P95 Latency (s),
-    Throughput (tokens/s), Output Tokens, Input Tokens, Average Power (W), Idle Baseline Power (W) and
-    Background CPU Load (measured mode only), Carbon Intensity, Reliable Measurements.
+  - a second metric table, `PER_UNIT_METRICS` (named after the unit, not the LLM, so core stays generic),
+    holds the new plugin's contract. `METRICS` and its rows don't change.
+  - Its measures: Energy Consumed (Wh), Energy per Token or Energy per Request (J), CO2 Emissions
+    (mg CO2eq), Emissions per Token or Emissions per Request (µg CO2eq; at about 0.01 mg per token, mg would
+    round to 0.000 in the AISC table), Mean and P95 Latency (s), Throughput (tokens/s or requests/s),
+    Requests, Output Tokens, Input Tokens, Carbon Intensity.
+  - Measured mode only: Average Power (W), Idle Baseline Power (W), Background CPU Load and Reliable
+    Measurements.
   - Dimensions: `variant` (the model), `measurement_mode`, `intensity_source`, `contention`.
+  - Adapter counts (requests, tokens, served model names) travel in a new `VariantOutput.details`.
 - `core/report.py`: the interpretation report gets an LLM section:
   - estimated runs open with "Estimated, not measured", then the formula, model size (and whether it
     was guessed) and the other inputs;
   - measured runs show the idle baseline and that whole-machine energy includes the server's idle draw.
 - `core/export.py`: for unit `token`/`request`, metric keys follow the unit (`energy_j_per_token`,
-  `emissions_mg_per_token`, `tokens_per_s`, `mean_latency_s`, …), and the event gains an
+  `emissions_ug_per_token`, `tokens_per_s`, `mean_latency_s`, …), and the event gains an
   `estimate_basis` field. ONNX events stay byte-identical, enforced by an existing test.
 
 ## Files that change
@@ -154,7 +157,7 @@ One commit each. After every commit, these pass and are reported: `uv run pytest
    - a missing `usage` gives a clear error;
    - a timeout fails the request without hanging.
 3. **Measures, report, export.**
-   - `LLM_METRICS`, the report section and the unit-aware event keys.
+   - `PER_UNIT_METRICS`, the report section and the unit-aware event keys.
    - Tests: ONNX rows and events are unchanged; LLM rows carry the estimate label.
 4. **AISC plugin.**
    - Settings mixin, form, `LlmEnergyPlugin`, root export, monitoring export.
