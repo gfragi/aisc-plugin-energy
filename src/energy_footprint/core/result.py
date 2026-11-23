@@ -45,6 +45,13 @@ class MeasurementResult:
     # When the measured window started and ended (UTC, ISO 8601). Not part of the reports.
     started_at: str | None = None
     ended_at: str | None = None
+    # Idle machine before measuring, when the work ran in another process (see core.measure.idle_baseline).
+    # Not part of the reports.
+    idle_cpu_pct: float | None = None
+    idle_power_w: float | None = None
+    # How an estimated (not measured) energy was obtained: method and inputs (see core.estimate).
+    # Not part of the reports.
+    estimate_basis: dict[str, Any] | None = None
 
     @property
     def contention(self) -> bool:
@@ -107,6 +114,9 @@ class MeasurementResult:
         data.pop("latency_sum_s")
         data.pop("started_at")
         data.pop("ended_at")
+        data.pop("idle_cpu_pct")
+        data.pop("idle_power_w")
+        data.pop("estimate_basis")
         data.update(
             inferences=self.inferences,
             energy_uj_per_inference=self.energy_uj_per_inference,

@@ -159,6 +159,104 @@ def detect_measurement_mode(tracker: "OfflineEmissionsTracker", cpu_power_forced
     return mode, gpu_tracked
 
 
+@dataclass(frozen=True, slots=True)
+class IdleBaseline:
+    """The machine with no work of ours running: its CPU use and power over a short window."""
+
+    machine_cpu_pct: float
+    power_w: float
+    duration_s: float
+
+
+def idle_baseline(settings: TrackerSettings, seconds: float) -> IdleBaseline:
+    """Measure the machine's CPU use and power while this process waits, before the work starts.
+
+    Used when the measured work runs in another process on the same machine (e.g. an LLM server), so the
+    usual "machine minus this process" share would count that work as background load.
+    """
+    import psutil
+
+    tracker = create_tracker(settings)
+    tracker.start()
+    try:
+        before = _machine_cpu_seconds(psutil.cpu_times())
+        time.sleep(seconds)
+        after = _machine_cpu_seconds(psutil.cpu_times())
+    finally:
+        tracker.stop()
+    data = tracker.final_emissions_data
+    total = after[1] - before[1]
+    duration = float(data.duration)
+    return IdleBaseline(
+        machine_cpu_pct=(after[0] - before[0]) / total * 100 if total > 0 else 0.0,
+        power_w=float(data.energy_consumed) * 3_600_000 / duration if duration > 0 else 0.0,
+        duration_s=duration,
+    )
+
+
+class PassRunner:
+    """Runs a workload's passes and times every batch: shared by measure() and core.estimate.
+
+    The workload is prepared and its batches built once, here, so neither is part of a measured window.
+    """
+
+    def __init__(self, workload: Workload, on_batch: Callable[[int, float], None] | None = None):
+        workload.prepare()
+        self.workload = workload
+        self.batches = list(workload.batches())
+        self.on_batch = on_batch
+        self.units = 0
+        self.latency_count = 0
+        self.latency_sum = 0.0
+        self.latencies: list[float] = []
+        self.passes = 0
+        self.elapsed = 0.0
+        self._max_stored = MAX_STORED_LATENCIES
+        self._sampler = random.Random(LATENCY_SAMPLE_SEED)
+
+    def run_pass(self, timed: bool = True) -> None:
+        latencies = self.latencies
+        for batch in self.batches:
+            start = time.perf_counter()
+            done = self.workload.run(batch)
+            if timed:
+                latency = time.perf_counter() - start
+                self.units += done
+                self.latency_count += 1
+                self.latency_sum += latency
+                if self.latency_count <= self._max_stored:
+                    latencies.append(latency)
+                else:
+                    # Reservoir sampling: every batch has the same chance to be kept
+                    slot = self._sampler.randrange(self.latency_count)
+                    if slot < self._max_stored:
+                        latencies[slot] = latency
+                if self.on_batch is not None:
+                    self.on_batch(done, latency)
+
+    def warm_up(self, runs: int) -> None:
+        for _ in range(runs):
+            self.run_pass(timed=False)
+
+    def run_until(
+        self,
+        repetitions: int,
+        min_duration_s: float,
+        on_pass: Callable[[int, float], None] | None = None,
+    ) -> None:
+        """Timed passes until both `repetitions` and `min_duration_s` are reached."""
+        started = time.perf_counter()
+        last_report = -PROGRESS_INTERVAL_S
+        while self.passes < repetitions or self.elapsed < min_duration_s:
+            self.run_pass()
+            self.passes += 1
+            self.elapsed = time.perf_counter() - started
+            # Fast models do thousands of passes per second; report progress at a bounded rate
+            if on_pass is not None and self.elapsed - last_report >= PROGRESS_INTERVAL_S:
+                on_pass(self.passes, self.elapsed)
+                last_report = self.elapsed
+
+
 def measure(
     workload: Workload,
     settings: TrackerSettings,
@@ -169,70 +267,36 @@ def measure(
     min_duration_s: float = 5.0,
     contention_threshold_pct: float = CONTENTION_THRESHOLD_PCT,
     on_pass: Callable[[int, float], None] | None = None,
+    background_from: IdleBaseline | None = None,
 ) -> MeasurementResult:
     """Run repeated passes of a workload while CodeCarbon tracks energy.
 
     Warm-up passes run outside the tracker. Passes are repeated until both
     `repetitions` and `min_duration_s` are reached, because runs much shorter
     than CodeCarbon's sampling interval give unreliable readings.
+
+    `background_from`: when the work runs in another process (e.g. an LLM server on this machine), other
+    work's load is taken from this idle baseline instead of the machine's use minus this process's.
     """
-    workload.prepare()
-    # Built once, so preparing the batches is not measured
-    batches = list(workload.batches())
-    units = 0
-    latency_count = 0
-    latency_sum = 0.0
-    max_stored = MAX_STORED_LATENCIES
-    sampler = random.Random(LATENCY_SAMPLE_SEED)
-
-    def run_pass(latencies: list[float] | None = None) -> None:
-        nonlocal units, latency_count, latency_sum
-        for batch in batches:
-            start = time.perf_counter()
-            done = workload.run(batch)
-            if latencies is not None:
-                latency = time.perf_counter() - start
-                units += done
-                latency_count += 1
-                latency_sum += latency
-                if latency_count <= max_stored:
-                    latencies.append(latency)
-                else:
-                    # Reservoir sampling: every batch has the same chance to be kept
-                    slot = sampler.randrange(latency_count)
-                    if slot < max_stored:
-                        latencies[slot] = latency
-
-    for _ in range(warmup_runs):
-        run_pass()
+    runner = PassRunner(workload)
+    runner.warm_up(warmup_runs)
 
     import psutil
 
     tracker = create_tracker(settings)
     process = psutil.Process()
-    latencies: list[float] = []
-    passes = 0
     started_at = utc_now()
     tracker.start()
     try:
         cpu_before = process.cpu_times()
         machine_before = _machine_cpu_seconds(psutil.cpu_times())
-        started = time.perf_counter()
-        elapsed = 0.0
-        last_report = -PROGRESS_INTERVAL_S
-        while passes < repetitions or elapsed < min_duration_s:
-            run_pass(latencies)
-            passes += 1
-            elapsed = time.perf_counter() - started
-            # Fast models do thousands of passes per second; report progress at a bounded rate
-            if on_pass is not None and elapsed - last_report >= PROGRESS_INTERVAL_S:
-                on_pass(passes, elapsed)
-                last_report = elapsed
+        runner.run_until(repetitions, min_duration_s, on_pass)
         cpu_after = process.cpu_times()
         machine_after = _machine_cpu_seconds(psutil.cpu_times())
     finally:
         tracker.stop()
     ended_at = utc_now()
+    passes, elapsed = runner.passes, runner.elapsed
     if on_pass is not None:
         on_pass(passes, elapsed)
 
@@ -245,11 +309,14 @@ def measure(
         elapsed_s=elapsed,
         cpu_count=psutil.cpu_count() or 1,
     )
+    if background_from is not None:
+        background_pct = background_from.machine_cpu_pct
 
     data = tracker.final_emissions_data
     mode, gpu_tracked = detect_measurement_mode(
         tracker, cpu_power_forced=getattr(tracker, "_force_cpu_power", None) is not None
     )
+    units = runner.units
     return MeasurementResult(
         variant=variant,
         passes=passes,
@@ -266,13 +333,15 @@ def measure(
         gpu_tracked=gpu_tracked,
         background_cpu_pct=background_pct,
         contention_threshold_pct=contention_threshold_pct,
-        batch_latencies_s=latencies,
+        batch_latencies_s=runner.latencies,
         units=units,
-        latency_count=latency_count,
-        latency_sum_s=latency_sum,
+        latency_count=runner.latency_count,
+        latency_sum_s=runner.latency_sum,
         started_at=started_at,
         ended_at=ended_at,
         unit=workload.unit,
+        idle_cpu_pct=background_from.machine_cpu_pct if background_from is not None else None,
+        idle_power_w=background_from.power_w if background_from is not None else None,
         hardware={
             "os": data.os,
             "cpu_model": data.cpu_model,

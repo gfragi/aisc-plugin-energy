@@ -79,3 +79,17 @@ def resolve_intensity(
                 return ResolvedIntensity(IntensitySource.ELECTRICITY_MAPS_LIVE, live)
 
     return ResolvedIntensity(IntensitySource.COUNTRY_AVERAGE)
+
+
+def country_average_g_per_kwh(country_iso_code: str, region: str | None = None) -> float:
+    """CodeCarbon's bundled yearly average for a country (or region), the value its tracker would use.
+
+    For estimates, which have no tracker. Unknown countries get CodeCarbon's world average.
+    """
+    from codecarbon.core.emissions import Emissions
+    from codecarbon.core.units import Energy
+    from codecarbon.external.geography import GeoMetadata
+    from codecarbon.input import DataSource
+
+    geo = GeoMetadata(country_iso_code=country_iso_code.upper(), region=region)
+    return Emissions(DataSource()).get_private_infra_emissions(Energy.from_energy(kWh=1), geo) * 1000
