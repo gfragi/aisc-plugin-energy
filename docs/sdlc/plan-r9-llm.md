@@ -60,7 +60,7 @@ Form (`frontends/aisc_llm_form.py`):
 | `warmup_requests` | 2 | not measured |
 | `repetitions` | 1 | passes over the prompts |
 | `min_duration_seconds` | 30 | measured mode only |
-| `idle_baseline_seconds` | 10 | measured mode only; 0 turns it off |
+| `idle_baseline_seconds` | 10 | measured mode only; 2-300 s. It can't be turned off: without it the LLM server's own work would count as background load |
 | `contention_threshold_pct` | 10 | measured mode: idle machine CPU above this marks the run unreliable |
 | `model_size_b_params` | none | used by the estimate; guessed from the model name (`llama3.2:3b` gives 3), and the report says when it was guessed |
 | `wh_per_1000_tokens` | none | estimate override: when set, the formula isn't used |
@@ -176,6 +176,7 @@ One commit each. After every commit, these pass and are reported: `uv run pytest
 | Whole-machine energy includes idle draw and other containers | Idle baseline power is reported; contention is flagged from the idle CPU; documented |
 | Changing `measure()` alters ONNX results | Defaults unchanged; the contract test, the 137 existing tests and the golden outputs pass after each commit |
 | The API key leaks | Read only via `get_secret(llm.secret_key)`; tests check it is absent from logs, artifacts and `monitoring_export.json` |
+| A project points two settings at the same secret | The LLM key is never sent to Electricity Maps or as the monitoring key: when they are equal, that service gets nothing and the report says why |
 | AISC doesn't show the new class under the existing 0.1.0 | Restart the local stack (`./run.sh`) so the loader re-imports the package; checked by hand |
 | A slow remote endpoint makes runs long | `max_tokens`, `repetitions=1` and the request timeout by default; progress is reported per request |
 

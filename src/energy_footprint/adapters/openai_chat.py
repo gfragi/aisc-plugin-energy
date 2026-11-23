@@ -13,7 +13,7 @@ results.
 """
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -156,6 +156,7 @@ class ChatWorkload:
 
     `replies` keeps every reply in order, warm-up ones included, so a caller can total the input tokens of
     the measured requests; `last_reply` is the latest one, e.g. for a per-request energy estimate.
+    `on_request(replies so far)` is called after each request, e.g. for progress.
     """
 
     def __init__(self, endpoint: ChatEndpoint, prompts: list[str], unit: str = "token"):
@@ -165,6 +166,7 @@ class ChatWorkload:
         self.prompts = prompts
         self.unit = unit
         self.replies: list[ChatReply] = []
+        self.on_request: Callable[[int], None] | None = None
         self._session = None
 
     @property
@@ -174,8 +176,10 @@ class ChatWorkload:
     def prepare(self) -> None:
         import requests
 
-        # One connection for all requests, so connection setup isn't part of each latency
-        self._session = requests.Session()
+        # One connection for all requests, so connection setup isn't part of each latency; kept when prepared
+        # again, so requests sent before measuring (warm-up) open the connection the measured ones reuse
+        if self._session is None:
+            self._session = requests.Session()
 
     def batches(self) -> list[str]:
         return self.prompts
@@ -183,6 +187,8 @@ class ChatWorkload:
     def run(self, prompt: str) -> int:
         reply = self.endpoint.complete(prompt, self._session)
         self.replies.append(reply)
+        if self.on_request is not None:
+            self.on_request(len(self.replies))
         return reply.output_tokens if self.unit == "token" else 1
 
     def totals(self, skip: int = 0) -> dict[str, Any]:

@@ -1,12 +1,8 @@
 import copy
-import json
-import re
 
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
     ChartType,
-    ConfigCategory,
-    ConfigValueType,
     InputType,
     Measure,
     MetricDirection,
@@ -14,12 +10,11 @@ from aisc_plugin_interface import (
     PluginFeatureFlags,
     TaskProgress,
     evaluation_input,
-    project_config,
 )
 from pydantic import ValidationError
 
 from ..adapters.onnx_tabular import OnnxModel
-from ..core.carbon import resolve_intensity, valid_zone
+from ..core.carbon import resolve_intensity
 from ..core.measure import TrackerSettings
 from ..core.measures import CONTENTION_SENSITIVE, METRICS, contention_error, measure_rows
 
@@ -29,101 +24,30 @@ from ..core.report import interpret, report_json, summary_csv
 from ..core.result import EvaluationOutput, VariantOutput
 from .aisc_form import FORM_UI_SCHEMA, ConfigForm
 from .aisc_inputs import DataFrameProvider, OnnxModelProvider
+from .aisc_settings import (
+    CPU_POWER_SETTING,
+    DEFAULT_COUNTRY,
+    INTENSITY_SETTING,
+    PUE_SETTING,
+    ProjectSettingsMixin,
+    project_settings,
+)
 
 MODEL_INPUT = "model"
 DATASET_INPUT = "test-dataset"
 
-DEFAULT_COUNTRY = "LUX"
-
-# Project settings
-COUNTRY_SETTING = "energy_country_iso_code"
-REGION_SETTING = "energy_region"
-INTENSITY_SETTING = "energy_carbon_intensity_g_per_kwh"
-PUE_SETTING = "energy_pue"
-CPU_POWER_SETTING = "energy_cpu_power_watts"
-ZONE_SETTING = "electricity_maps_zone"
-TOKEN_SECRET = "electricity_maps_api_token"
-MONITORING_URL_SETTING = "monitoring_endpoint_url"
-MONITORING_KEY_SECRET = "monitoring_api_key"
-PACKAGE_NAME = "energy-footprint"
 # Column names that are almost certainly the label, for a clearer error when no target column is set
 LABEL_COLUMNS = {"target", "label", "labels", "y", "class"}
-# CodeCarbon regions are names such as "california" or "quebec"
-REGION_PATTERN = re.compile(r"^[A-Za-z][A-Za-z _-]{0,40}$")
 
 
-# Labels are all AISC shows next to each project setting dropdown, so they say what to create.
-# AISC lists the definitions bottom-up: the most common settings are at the bottom.
-@project_config(
-    MONITORING_KEY_SECRET,
-    "Monitoring API key (sent as X-Api-Key): optional, a Secret",
-    ConfigCategory.SECRETS,
-    ConfigValueType.STRING,
-    required=False,
-)
-@project_config(
-    MONITORING_URL_SETTING,
-    "Monitoring endpoint URL for the results: optional, a String such as http://host:8088/v1/sandbox-results",
-    ConfigCategory.VARIABLES,
-    ConfigValueType.STRING,
-    required=False,
-)
-@project_config(
-    TOKEN_SECRET,
-    "Electricity Maps API token for live intensity: optional, a Secret",
-    ConfigCategory.SECRETS,
-    ConfigValueType.STRING,
-    required=False,
-)
-@project_config(
-    ZONE_SETTING,
-    "Electricity Maps zone for live intensity: optional, a String such as GR",
-    ConfigCategory.VARIABLES,
-    ConfigValueType.STRING,
-    required=False,
-)
-@project_config(
-    REGION_SETTING,
-    "Region within the country (USA, Canada, Nordics only): optional, a String",
-    ConfigCategory.VARIABLES,
-    ConfigValueType.STRING,
-    required=False,
-)
-@project_config(
-    CPU_POWER_SETTING,
-    "CPU power in watts, improves estimates without hardware meters: optional, a Number",
-    ConfigCategory.VARIABLES,
-    ConfigValueType.NUMBER,
-    required=False,
-)
-@project_config(
-    PUE_SETTING,
-    "Data-centre PUE (default 1.0): optional, a Number such as 1.4",
-    ConfigCategory.VARIABLES,
-    ConfigValueType.NUMBER,
-    required=False,
-)
-@project_config(
-    INTENSITY_SETTING,
-    "Grid carbon intensity in gCO2eq/kWh: optional, a Number",
-    ConfigCategory.VARIABLES,
-    ConfigValueType.NUMBER,
-    required=False,
-)
-@project_config(
-    COUNTRY_SETTING,
-    "Country for carbon intensity (default LUX): optional, a String such as GRC",
-    ConfigCategory.VARIABLES,
-    ConfigValueType.STRING,
-    required=False,
-)
+@project_settings
 @evaluation_input(
     name=MODEL_INPUT, label="Model (ONNX)", input_provider_class=OnnxModelProvider, input_type=InputType.MODEL
 )
 @evaluation_input(
     name=DATASET_INPUT, label="Test Dataset", input_provider_class=DataFrameProvider, input_type=InputType.DATASET
 )
-class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
+class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigForm]):
     plugin_name = "Inference Energy & Carbon Footprint"
     ui_icon = "eco"
     form_ui_schema = FORM_UI_SCHEMA
@@ -323,102 +247,22 @@ class InferenceEnergyPlugin(BaseEvaluationPlugin[ConfigForm]):
 
     def _export_to_monitoring(self, output: EvaluationOutput, config: ConfigForm, model: OnnxModel, df) -> None:
         """Send one event per variant to the project's monitoring endpoint, if one is set. Never fails the run."""
-        url = (self.get_project_setting(MONITORING_URL_SETTING) or "").strip()
-        if not config.send_to_monitoring or not url:
-            return
-        if not url.startswith(("http://", "https://")):
-            output.notes.append(f"Monitoring endpoint '{url[:60]}' is not an http(s) URL; nothing was sent.")
-            return
-        import uuid
-        from importlib.metadata import PackageNotFoundError, version
+        from ..core.export import fingerprint
 
-        import pandas as pd
+        def dataset() -> str:
+            import pandas as pd
 
-        from ..core.export import build_events, fingerprint, send_events
+            rows, columns = df.shape
+            return config.dataset_name or fingerprint(
+                f"table-{rows}x{columns}", pd.util.hash_pandas_object(df, index=True).to_numpy().tobytes()
+            )
 
-        try:
-            plugin_version = version(PACKAGE_NAME)
-        except PackageNotFoundError:
-            plugin_version = "unknown"
-        run_id = str(uuid.uuid4())
-        rows, columns = df.shape
-        dataset = config.dataset_name or fingerprint(
-            f"table-{rows}x{columns}", pd.util.hash_pandas_object(df, index=True).to_numpy().tobytes()
-        )
-        events = build_events(
+        self._send_to_monitoring(
             output,
-            run_id=run_id,
-            model=config.model_name or fingerprint("onnx", model.content),
+            enabled=config.send_to_monitoring,
+            model=lambda: config.model_name or fingerprint("onnx", model.content),
             dataset=dataset,
-            version=plugin_version,
         )
-        result = send_events(events, url, self.get_secret(MONITORING_KEY_SECRET))
-        if result.failed:
-            output.export_note = (
-                f"{result.failed} of {len(events)} events could not be sent to {url} ({result.first_error}); "
-                f"the results here are complete. Run ID {run_id}."
-            )
-        else:
-            output.export_note = f"sent {result.sent} events to {url}, one per variant. Run ID {run_id}."
-        # What was sent and what happened, for audit; the API key is never part of it
-        record = {
-            "url": url,
-            "run_id": run_id,
-            "sent": result.sent,
-            "failed": result.failed,
-            "results": result.results,
-            "events": events,
-        }
-        self.upload_artifact("monitoring_export.json", json.dumps(record, indent=2).encode())
-
-    def _checked_settings(self) -> tuple[str | None, str | None, str | None, str | None, list[str]]:
-        """Country, region, Electricity Maps zone and token from the project, with impossible values dropped.
-
-        A project setting dropdown can point at any value of the right type, e.g. the monitoring URL picked as
-        the country. Such values are ignored with a note in the report, and a secret is never sent to a service
-        it wasn't meant for.
-        """
-        notes = []
-
-        def shown(value: object) -> str:
-            text = str(value)
-            return text if len(text) <= 60 else text[:57] + "..."
-
-        country = (self.get_project_setting(COUNTRY_SETTING) or "").strip() or None
-        if country is not None and not (len(country) == 3 and country.isalpha()):
-            notes.append(f"Country '{shown(country)}' is not a 3-letter country code; {DEFAULT_COUNTRY} was used.")
-            country = None
-        region = (self.get_project_setting(REGION_SETTING) or "").strip() or None
-        if region is not None and not REGION_PATTERN.match(region):
-            notes.append(f"Region '{shown(region)}' is not a region name; no region was used.")
-            region = None
-        zone = (self.get_project_setting(ZONE_SETTING) or "").strip() or None
-        token = self.get_secret(TOKEN_SECRET)
-        if zone is not None and not valid_zone(zone):
-            notes.append(
-                f"Electricity Maps zone '{shown(zone)}' is not a zone code (e.g. GR); "
-                "no live lookup was made and the token was not sent."
-            )
-            zone = None
-        if token and token == self.get_secret(MONITORING_KEY_SECRET):
-            notes.append(
-                "The Electricity Maps token is the same secret as the monitoring API key, so it was not sent to "
-                "Electricity Maps. Check which secret each project setting points to."
-            )
-            token = None
-        for note in notes:
-            self.logger.warning("Setting ignored: %s", note)
-        return country, region, zone, token, notes
-
-    def _number_setting(self, key: str) -> float | None:
-        value = self.get_project_setting(key)
-        if value in (None, ""):
-            return None
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            self.logger.warning("Project setting '%s' is not a number: %r", key, value)
-            return None
 
     def _upload_reports(self, output: EvaluationOutput) -> None:
         # Markdown is rendered in the AISC artifacts section
