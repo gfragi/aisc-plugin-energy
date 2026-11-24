@@ -10,22 +10,35 @@ if TYPE_CHECKING:
 # Directions, with the values of AISC's MetricDirection
 HIGHER, LOWER, NEUTRAL = "higher", "lower", "neutral"
 
+# What CodeCarbon's energy covers: the CPU package (RAPL counters, or TDP x load) and RAM, always modelled
+AVERAGE_POWER_DESCRIPTION = (
+    "Mean gross power draw during measurement: CPU package (RAPL, or estimated from TDP; see measurement_mode) "
+    "+ RAM (estimated)"
+)
+
 # Metric name -> (unit, direction, description).
 # Units are chosen so typical values land between ~0.1 and 1000: the AISC table rounds to three
 # decimals and chart axes truncate long labels. Percentages use "percent", because the AISC KPI card
 # treats "%" scores <= 1 as fractions and would show -25.3 as -2530%.
 METRICS: dict[str, tuple[str, str, str]] = {
-    "Energy Consumed": ("Wh", LOWER, "Total energy over all measured passes"),
-    "Energy per Inference": ("µJ", LOWER, "Energy per predicted row"),
-    "CPU Energy": ("Wh", LOWER, "CPU share of the total energy"),
-    "RAM Energy": ("Wh", LOWER, "RAM share of the total energy (estimated from RAM size)"),
-    "GPU Energy": ("Wh", LOWER, "GPU share of the total energy"),
+    "Energy Consumed": ("Wh", LOWER, "Energy above the idle machine over all measured passes"),
+    "Energy per Inference": ("µJ", LOWER, "Energy above the idle machine per predicted row"),
+    "Gross Energy Consumed": ("Wh", LOWER, "Energy over all measured passes, idle draw included"),
+    "Gross Energy per Inference": ("µJ", LOWER, "Energy per predicted row, idle draw included"),
+    "CPU Energy": ("Wh", LOWER, "CPU package share of the energy above idle"),
+    "RAM Energy": ("Wh", LOWER, "RAM share of the energy above idle (estimated from RAM size, never measured)"),
+    "GPU Energy": ("Wh", LOWER, "GPU share of the energy above idle"),
     "CO2 Emissions": ("mg CO2eq", LOWER, "Total emissions over all measured passes"),
     "Emissions per Inference": ("ng CO2eq", LOWER, "Emissions per predicted row"),
     "Mean Latency": ("ms", LOWER, "Mean latency per batch"),
     "P95 Latency": ("ms", LOWER, "95th percentile latency per batch"),
     "Throughput": ("rows/s", HIGHER, "Predicted rows per second of inference time"),
-    "Average Power": ("W", LOWER, "Mean power draw during measurement"),
+    "Average Power": (
+        "W",
+        LOWER,
+        AVERAGE_POWER_DESCRIPTION,
+    ),
+    "Idle Baseline Power": ("W", NEUTRAL, "Power draw of the machine before measuring, with no inference running"),
     "CPU Utilization": (
         "percent",
         NEUTRAL,
@@ -53,6 +66,8 @@ METRICS: dict[str, tuple[str, str, str]] = {
 CONTENTION_SENSITIVE = {
     "Energy Consumed",
     "Energy per Inference",
+    "Gross Energy Consumed",
+    "Gross Energy per Inference",
     "CPU Energy",
     "RAM Energy",
     "GPU Energy",
@@ -66,11 +81,28 @@ CONTENTION_SENSITIVE = {
 }
 
 
+def without_idle(description: str, m: "MeasurementResult") -> str:
+    """A description for a run with no idle baseline subtracted (or an estimate): its energy is gross."""
+    if m.gross_energy_kwh is not None:
+        return description
+    return description.replace(" above the idle machine", "").replace("the energy above idle", "the total energy")
+
+
+def idle_reached_text(m: "MeasurementResult") -> str:
+    return (
+        f"the idle machine drew {m.idle_power_w or 0:.1f} W before measuring, as much as the CPU drew while "
+        f"measuring {m.variant}, so the energy above idle can't be told apart from noise. Other work was likely "
+        "running during the idle read; re-run when nothing else is running, with a longer Idle Baseline and "
+        "Minimum Measurement Time"
+    )
+
+
 def contention_error(*measurements: "MeasurementResult") -> str | None:
     """Error text for metrics computed from contended measurements, or None when all are reliable."""
-    contended = [m for m in measurements if m.contention]
+    contended = [m for m in measurements if m.busy_background]
     if not contended:
-        return None
+        reached = next((m for m in measurements if m.idle_reached_run), None)
+        return f"Unreliable: {idle_reached_text(reached)}." if reached is not None else None
     worst = max(contended, key=lambda m: m.background_cpu_pct)
     return (
         f"Unreliable: other work used {worst.background_cpu_pct:.0f}% of the machine's CPU while measuring "
@@ -106,7 +138,7 @@ def measure_rows(output: "EvaluationOutput", *, quality_name: str | None = None)
                 "score": float(score),
                 "unit": unit or None,
                 "direction": direction,
-                "description": description or default_description,
+                "description": without_idle(description or default_description, m),
                 "error": error,
                 "dimensions": {
                     "variant": variant,
@@ -121,6 +153,8 @@ def measure_rows(output: "EvaluationOutput", *, quality_name: str | None = None)
         m = v.measurement
         add("Energy Consumed", m.energy_kwh * 1000, m.variant, m)
         add("Energy per Inference", m.energy_uj_per_inference, m.variant, m)
+        add("Gross Energy Consumed", m.gross_kwh * 1000, m.variant, m)
+        add("Gross Energy per Inference", m.gross_energy_uj_per_inference, m.variant, m)
         add("CPU Energy", m.cpu_energy_kwh * 1000, m.variant, m)
         add("RAM Energy", m.ram_energy_kwh * 1000, m.variant, m)
         if m.gpu_tracked:
@@ -131,6 +165,8 @@ def measure_rows(output: "EvaluationOutput", *, quality_name: str | None = None)
         add("P95 Latency", m.p95_latency_ms, m.variant, m)
         add("Throughput", m.throughput, m.variant, m)
         add("Average Power", m.average_power_w, m.variant, m)
+        if m.idle_power_w is not None:
+            add("Idle Baseline Power", m.idle_power_w, m.variant, m)
         add("CPU Utilization", m.cpu_utilization_pct, m.variant, m)
         add("Background CPU Load", m.background_cpu_pct, m.variant, m)
         add("Carbon Intensity", m.carbon_intensity_g_per_kwh, m.variant, m)
@@ -151,6 +187,9 @@ def measure_rows(output: "EvaluationOutput", *, quality_name: str | None = None)
         if base.energy_uj_per_inference > 0:
             savings = (base.energy_uj_per_inference - m.energy_uj_per_inference) / base.energy_uj_per_inference * 100
             add("Energy Savings vs FP32", savings, m.variant, m, error=contention_error(base, m))
+        elif base.idle_reached_run:
+            # No energy above idle to compare with; still reported, marked unreliable, so the measures don't change
+            add("Energy Savings vs FP32", 0.0, m.variant, m, error=contention_error(base, m))
         if v.quality is not None and baseline.quality is not None:
             unit, direction, description = METRICS["Quality Delta vs FP32"]
             # For an error-rate metric, a smaller delta is better
@@ -195,8 +234,10 @@ def measure_rows(output: "EvaluationOutput", *, quality_name: str | None = None)
 # Per-unit energy in J and emissions in µg CO2eq: an LLM output token takes about 0.1-10 J, a request
 # 10-1000 J. Latencies are per request, in seconds.
 PER_UNIT_METRICS: dict[str, tuple[str, str, str]] = {
-    "Energy Consumed": ("Wh", LOWER, "Total energy over all measured requests"),
-    "Energy per {Unit}": ("J", LOWER, "Energy per {unit}"),
+    "Energy Consumed": ("Wh", LOWER, "Energy above the idle machine over all measured requests"),
+    "Energy per {Unit}": ("J", LOWER, "Energy above the idle machine per {unit}"),
+    "Gross Energy Consumed": ("Wh", LOWER, "Energy over all measured requests, idle draw included"),
+    "Gross Energy per {Unit}": ("J", LOWER, "Energy per {unit}, idle draw included"),
     "CO2 Emissions": ("mg CO2eq", LOWER, "Total emissions over all measured requests"),
     "Emissions per {Unit}": ("µg CO2eq", LOWER, "Emissions per {unit}"),
     "Mean Latency": ("s", LOWER, "Mean time per request"),
@@ -205,7 +246,11 @@ PER_UNIT_METRICS: dict[str, tuple[str, str, str]] = {
     "Requests": ("", NEUTRAL, "Measured requests"),
     "Output Tokens": ("tokens", NEUTRAL, "Tokens generated in the measured requests"),
     "Input Tokens": ("tokens", NEUTRAL, "Prompt tokens sent in the measured requests"),
-    "Average Power": ("W", LOWER, "Mean power draw of the whole machine during measurement"),
+    "Average Power": (
+        "W",
+        LOWER,
+        AVERAGE_POWER_DESCRIPTION,
+    ),
     "Idle Baseline Power": ("W", NEUTRAL, "Power draw of the machine before measuring, with no requests"),
     "Background CPU Load": ("percent", LOWER, "Machine CPU use before measuring, with no requests"),
     "Carbon Intensity": ("g CO2eq/kWh", NEUTRAL, "Grid carbon intensity used for emissions"),
@@ -218,6 +263,8 @@ PER_UNIT_METRICS: dict[str, tuple[str, str, str]] = {
 PER_UNIT_CONTENTION_SENSITIVE = {
     "Energy Consumed",
     "Energy per {Unit}",
+    "Gross Energy Consumed",
+    "Gross Energy per {Unit}",
     "CO2 Emissions",
     "Emissions per {Unit}",
     "Mean Latency",
@@ -226,7 +273,14 @@ PER_UNIT_CONTENTION_SENSITIVE = {
     "Average Power",
 }
 # Only meaningful when energy was measured on this machine
-MEASURED_ONLY = {"Average Power", "Idle Baseline Power", "Background CPU Load", "Reliable Measurements"}
+MEASURED_ONLY = {
+    "Gross Energy Consumed",
+    "Gross Energy per {Unit}",
+    "Average Power",
+    "Idle Baseline Power",
+    "Background CPU Load",
+    "Reliable Measurements",
+}
 # Detail keys (VariantOutput.details) reported as measures
 DETAIL_METRICS = {"requests": "Requests", "output_tokens": "Output Tokens", "input_tokens": "Input Tokens"}
 
@@ -265,7 +319,7 @@ def per_unit_measure_rows(output: "EvaluationOutput") -> list[dict[str, Any]]:
                 "score": float(score),
                 "unit": _for_unit(unit_text, m.unit) or None,
                 "direction": direction,
-                "description": description or _for_unit(default_description, m.unit),
+                "description": without_idle(description or _for_unit(default_description, m.unit), m),
                 "error": error,
                 "dimensions": {
                     "variant": m.variant,
@@ -288,6 +342,9 @@ def per_unit_measure_rows(output: "EvaluationOutput") -> list[dict[str, Any]]:
         per_unit_ug = m.emissions_kg * 1e9 / m.inferences if m.inferences else 0.0
         add("Energy Consumed", m.energy_kwh * 1000, m, described("Energy Consumed"))
         add("Energy per {Unit}", per_unit_j, m, described("Energy per {Unit}"))
+        if not estimated:
+            add("Gross Energy Consumed", m.gross_kwh * 1000, m)
+            add("Gross Energy per {Unit}", m.gross_kwh * 3_600_000 / m.inferences if m.inferences else 0.0, m)
         add("CO2 Emissions", m.emissions_kg * 1e6, m, described("CO2 Emissions"))
         add("Emissions per {Unit}", per_unit_ug, m, described("Emissions per {Unit}"))
         add("Mean Latency", m.mean_latency_ms / 1000, m)

@@ -1,5 +1,5 @@
 """The AISC plugin for LLMs: energy and CO2 per output token (or request) of a model behind an OpenAI-compatible
-endpoint, measured when it runs on the same machine, estimated when it runs elsewhere.
+endpoint, read with CodeCarbon when it runs on the same machine, estimated when it runs elsewhere.
 """
 
 from aisc_plugin_interface import (
@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from ..core.carbon import resolve_intensity
 from ..core.measure import TrackerSettings
-from ..core.measures import per_unit_measure_rows, per_unit_metric_names
+from ..core.measures import idle_reached_text, per_unit_measure_rows, per_unit_metric_names
 from ..core.report import interpret, report_json, summary_csv
 from ..core.result import EvaluationOutput, VariantOutput
 from .aisc_inputs import DataFrameProvider
@@ -74,10 +74,12 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
           **estimated** per token from the model's size with the [EcoLogits](https://ecologits.ai) method,
           and every value says so (`measurement_mode = estimated-per-token`). Latency and tokens are measured.
         - `same_machine`: the endpoint runs on the machine of the AISC eval worker, for example an Ollama
-          container next to it. The **whole machine's energy is measured** with
-          [CodeCarbon](https://codecarbon.io), after reading the idle machine for a few seconds. On Docker
-          Desktop (macOS, Windows), a model served on the computer itself is outside the worker's VM and
-          can't be measured: choose `remote` for it.
+          container next to it. Energy is read with [CodeCarbon](https://codecarbon.io): the CPU package
+          (RAPL counters, or estimated from TDP when the host has none) + RAM (always estimated), after reading
+          the idle machine for a few seconds. It is reported above idle and gross (idle included), and
+          `measurement_mode` says whether anything was measured (`measured-rapl`) or estimated
+          (`estimated-tdp`, e.g. on Docker Desktop). On Docker Desktop (macOS, Windows), a model served on
+          the computer itself is outside the worker's VM and can't be measured: choose `remote` for it.
 
         **How to fill in this page**
 
@@ -147,7 +149,7 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
             "LLM %s at %s, %s; %d prompts; carbon intensity source: %s",
             model_name,
             url,
-            "estimated (remote)" if remote else "measured (same machine)",
+            "estimated (remote)" if remote else "CodeCarbon on this machine (see measurement_mode)",
             len(prompts),
             intensity.source.value,
         )
@@ -181,10 +183,12 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
             measurement = self._estimate(workload, config, model_name, settings, intensity, estimate_pue)
         else:
             measurement = self._measure(workload, config, model_name, settings)
-        if measurement.contention:
+        if measurement.idle_reached_run:
+            self.logger.warning("%s: unreliable: %s.", model_name, idle_reached_text(measurement))
+        if measurement.busy_background:
             self.logger.warning(
-                "%s: the machine already used %.0f%% of its CPU before measuring (threshold %.0f%%), so the "
-                "whole-machine energy includes other work and is marked unreliable.",
+                "%s: the machine already used %.0f%% of its CPU before measuring (threshold %.0f%%), so "
+                "the CPU package + RAM energy includes other work and is marked unreliable.",
                 model_name,
                 measurement.background_cpu_pct,
                 measurement.contention_threshold_pct,
@@ -287,7 +291,9 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
     def _measure(self, workload, config: LlmConfigForm, model_name: str, settings):
         from ..core.measure import idle_baseline, measure
 
-        self.report_progress(TaskProgress(progress=0.0, extra={"desc": "Reading the idle machine"}))
+        # After the warm-up requests, so progress doesn't go back
+        done = config.warmup_requests / (config.warmup_requests + len(workload.prompts) * config.repetitions)
+        self.report_progress(TaskProgress(progress=done, extra={"desc": "Reading the idle machine"}))
         baseline = idle_baseline(settings, config.idle_baseline_seconds)
         self.logger.info(
             "Idle baseline: %.0f%% CPU, %.1f W over %.1f s",
@@ -304,6 +310,7 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
             min_duration_s=config.min_duration_seconds,
             contention_threshold_pct=config.contention_threshold_pct,
             background_from=baseline,
+            idle=baseline,
         )
 
     @staticmethod

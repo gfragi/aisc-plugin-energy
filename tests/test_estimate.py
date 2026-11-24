@@ -86,9 +86,11 @@ def test_estimate_times_the_work_and_labels_the_result():
     assert not m.contention
     assert m.estimate_basis == {"method": "user-wh-per-unit", "wh_per_unit": 0.001}
     assert m.started_at and m.ended_at
-    # The basis and idle figures stay out of the reports' keys
-    for key in ("estimate_basis", "idle_cpu_pct", "idle_power_w"):
+    # The basis and idle CPU stay out of the reports' keys; idle power is a report key (R10), empty for an estimate
+    for key in ("estimate_basis", "idle_cpu_pct"):
         assert key not in m.summary()
+    assert m.summary()["idle_power_w"] is None
+    assert m.summary()["gross_energy_kwh"] == m.energy_kwh
 
 
 def test_estimate_passes_each_batch_its_units_and_latency():

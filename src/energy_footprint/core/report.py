@@ -9,6 +9,7 @@ import json
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .carbon import IntensitySource
+from .measures import idle_reached_text
 from .result import CONTENTION_THRESHOLD_PCT, KWH_TO_UJ, MeasurementResult
 
 if TYPE_CHECKING:
@@ -59,8 +60,8 @@ def _extra_fields(v: "VariantOutput", *, flat: bool) -> dict[str, Any]:
     """Idle baseline, estimate basis and adapter details, only when a run has them (AISC ONNX runs don't)."""
     m = v.measurement
     extra: dict[str, Any] = {}
-    if m.idle_power_w is not None:
-        extra.update(idle_power_w=m.idle_power_w, idle_cpu_pct=m.idle_cpu_pct)
+    if m.idle_cpu_pct is not None:
+        extra.update(idle_cpu_pct=m.idle_cpu_pct)
     if m.estimate_basis is not None:
         if flat:
             extra.update({f"estimate_{k}": val for k, val in m.estimate_basis.items() if k != "description"})
@@ -114,7 +115,8 @@ SCALE_INFERENCES = 1_000_000_000
 SCALE_LABEL = "1B"
 
 MODE_EXPLANATIONS = {
-    "measured-rapl": "measured with the CPU's hardware energy counters (Intel/AMD RAPL)",
+    "measured-rapl": "measured for the CPU package with its hardware energy counters (Intel/AMD RAPL); RAM is "
+    "always estimated from its size, never measured",
     "measured-powermetrics": "measured with Apple's powermetrics",
     "measured-windows-emi": "measured with Windows' energy meter",
     "measured-power-gadget": "measured with Intel Power Gadget",
@@ -250,9 +252,26 @@ def _estimate_reliability(measurements: list[MeasurementResult]) -> list[str]:
 def _reliability_section(measurements: list[MeasurementResult]) -> list[str]:
     if all(m.estimate_basis is not None for m in measurements):
         return _estimate_reliability(measurements)
-    if all(m.idle_cpu_pct is not None for m in measurements):
-        return _idle_reliability(measurements)
-    contended = [m for m in measurements if m.contention]
+    lines = (
+        _idle_reliability(measurements)
+        if all(m.idle_cpu_pct is not None for m in measurements)
+        else _load_reliability(measurements)
+    )
+    reached = [m for m in measurements if m.idle_reached_run]
+    if not reached:
+        return lines
+    # The load check passed or failed on its own; the idle reading makes these variants unreliable anyway
+    return [line for line in lines if not line.startswith("**Reliable.**")] + [
+        f"> ⚠️ **Not reliable ({m.variant}).** {_sentence(idle_reached_text(m))}." for m in reached
+    ]
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _load_reliability(measurements: list[MeasurementResult]) -> list[str]:
+    contended = [m for m in measurements if m.busy_background]
     threshold = measurements[0].contention_threshold_pct
     if not contended:
         highest = max(m.background_cpu_pct for m in measurements)
@@ -276,7 +295,7 @@ def _reliability_section(measurements: list[MeasurementResult]) -> list[str]:
 
 def _idle_reliability(measurements: list[MeasurementResult]) -> list[str]:
     """Work that ran in another process on this machine: contention is judged on the idle machine."""
-    contended = [m for m in measurements if m.contention]
+    contended = [m for m in measurements if m.busy_background]
     threshold = measurements[0].contention_threshold_pct
     if not contended:
         highest = max(m.background_cpu_pct for m in measurements)
@@ -290,7 +309,8 @@ def _idle_reliability(measurements: list[MeasurementResult]) -> list[str]:
     return [
         (
             f"> ⚠️ **Not reliable.** The machine was already busy before measuring ({loads}; threshold "
-            f"{threshold:.0f}%). The whole machine's energy is measured, so that other work is counted too. "
+            f"{threshold:.0f}%). Energy covers the CPU package and RAM of the machine, not one process, so that "
+            "other work is counted too. "
             "Re-run when nothing else is running."
         ),
     ]
@@ -337,12 +357,14 @@ def _idle_line(measurements: list[MeasurementResult]) -> list[str]:
     for m in measurements:
         if m.idle_power_w is None:
             continue
-        total_j = m.energy_kwh * 3_600_000
-        share = m.idle_power_w * m.duration_s / total_j * 100 if total_j > 0 else 0.0
+        gross_j = m.gross_kwh * 3_600_000
+        share = min(m.idle_power_w * m.duration_s / gross_j * 100, 100.0) if gross_j > 0 else 0.0
+        load = f" and used {m.idle_cpu_pct:.0f}% of its CPU" if m.idle_cpu_pct is not None else ""
         lines.append(
-            f"- **Idle baseline** ({m.variant}): before measuring, the machine drew {m.idle_power_w:.1f} W and "
-            f"used {m.idle_cpu_pct:.0f}% of its CPU with no requests. Whole-machine energy includes this idle "
-            f"draw: about {share:.0f}% of the measured energy."
+            f"- **Idle baseline** ({m.variant}): before measuring, the machine drew {m.idle_power_w:.1f} W{load} "
+            f"with no {'inference' if m.unit == 'inference' else 'requests'} running. Gross energy (CPU package + "
+            f"RAM) includes this idle draw, about {share:.0f}% of it; the energy figures are the part above idle, "
+            "and the Gross Energy figures keep it in."
         )
     return lines
 
@@ -423,10 +445,23 @@ def _variant_row(v: "VariantOutput") -> str:
             energy = f"{per_unit / 1e6:.3g} J"
         if m.mean_latency_ms >= 1000:
             latency = f"{m.mean_latency_ms / 1000:.3g} s"
+    energy_scaled, emissions_scaled = f"{energy_wh:.3g} Wh", f"{emissions_g:.3g} g"
+    if m.unit != "inference":
+        energy_scaled = _with_prefix(energy_wh, ("Wh", "kWh", "MWh", "GWh"))
+        emissions_scaled = _with_prefix(emissions_g, ("g", "kg", "t", "kt"))
     return (
-        f"| {m.variant} | {energy} | {energy_wh:.3g} Wh | {emissions_g:.3g} g "
+        f"| {m.variant} | {energy} | {energy_scaled} | {emissions_scaled} "
         f"| {latency} | {m.throughput:,.0f} | {quality} |"
     )
+
+
+def _with_prefix(value: float, units: tuple[str, ...]) -> str:
+    """1.5e6 Wh -> '1.5 MWh': steps of 1000 through `units`."""
+    index = 0
+    while abs(value) >= 1000 and index < len(units) - 1:
+        value /= 1000
+        index += 1
+    return f"{value:.3g} {units[index]}"
 
 
 def _settings_section(output: "EvaluationOutput") -> list[str]:
@@ -478,7 +513,8 @@ def _settings_section(output: "EvaluationOutput") -> list[str]:
     if has("warmup_requests"):
         rows.append(("Warm-up requests", str(config.warmup_requests), "excluded from the measurement"))
     if has("idle_baseline_seconds") and m.estimate_basis is None:
-        rows.append(("Idle baseline", f"{config.idle_baseline_seconds:g} s", "machine load before measuring"))
+        idle = f"{config.idle_baseline_seconds:g} s" if config.idle_baseline_seconds else "none (gross only)"
+        rows.append(("Idle baseline", idle, "machine power and load before measuring"))
     if has("contention_threshold_pct"):
         rows.append(
             ("Contention threshold", f"{config.contention_threshold_pct:g}%", "above it, results are unreliable")
@@ -488,7 +524,7 @@ def _settings_section(output: "EvaluationOutput") -> list[str]:
             (
                 "Tracking mode",
                 getattr(config.tracking_mode, "value", config.tracking_mode),
-                "'process' counts only this evaluation's share",
+                "'machine': gross energy; the idle baseline gives the part above idle",
             )
         )
     if settings is not None:
@@ -555,11 +591,15 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
     lines += [
         "## The numbers at scale",
         "",
-        f"Per-{unit} values are tiny, so here they are scaled to {scaled}:",
+        (
+            f"Per-{unit} values are tiny, so here they are scaled to {scaled}:"
+            if inference
+            else f"Here the per-{unit} values are scaled to {scaled}:"
+        ),
         "",
         (
             f"| Variant | Energy per {unit} | Energy per {SCALE_LABEL} | CO2 per {SCALE_LABEL} "
-            f"| Mean latency (batch) | Throughput ({'rows' if inference else plural(unit)}/s) | Quality |"
+            f"| {'Mean latency (batch)' if inference else 'Mean latency per call'} | Throughput ({'rows' if inference else plural(unit)}/s) | Quality |"
         ),
         "|---|---|---|---|---|---|---|",
         *(_variant_row(v) for v in variants),
@@ -597,8 +637,8 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
     if "VirtualApple" in cpu_model and first.estimate_basis is None:
         lines.append(
             "- The CPU reports as *VirtualApple*: the eval worker ran x86 code under emulation on Apple "
-            "Silicon. Latency and energy differ from native hardware, and the INT8 vs FP32 comparison may "
-            "too."
+            "Silicon. Latency and energy differ from native hardware"
+            + (", and the INT8 vs FP32 comparison may too." if inference else ".")
         )
 
     lines += ["", *_settings_section(output)]

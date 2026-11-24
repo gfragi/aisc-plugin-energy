@@ -230,6 +230,78 @@
         ]
       },
       {
+        "name": "Gross Energy Consumed",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy Consumed",
+        "variant": "int8",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy per Inference",
+        "variant": "fp32",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy per Inference",
+        "variant": "int8",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Idle Baseline Power",
+        "variant": "fp32",
+        "unit": "W",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Idle Baseline Power",
+        "variant": "int8",
+        "unit": "W",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
         "name": "Mean Latency",
         "variant": "fp32",
         "unit": "ms",
@@ -392,6 +464,10 @@
       "gpu_tracked",
       "background_cpu_pct",
       "contention_threshold_pct",
+      "idle_power_w",
+      "gross_energy_kwh",
+      "gross_emissions_kg",
+      "gross_energy_uj_per_inference",
       "inferences",
       "energy_uj_per_inference",
       "emissions_ng_per_inference",
@@ -425,7 +501,11 @@
       "energy_uj_per_inference",
       "gpu_energy_kwh",
       "gpu_tracked",
+      "gross_emissions_kg",
+      "gross_energy_kwh",
+      "gross_energy_uj_per_inference",
       "hardware",
+      "idle_power_w",
       "inferences",
       "mean_latency_ms",
       "measurement_mode",
@@ -571,6 +651,42 @@
         ]
       },
       {
+        "name": "Gross Energy Consumed",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy per Inference",
+        "variant": "fp32",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Idle Baseline Power",
+        "variant": "fp32",
+        "unit": "W",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
         "name": "Mean Latency",
         "variant": "fp32",
         "unit": "ms",
@@ -661,6 +777,10 @@
       "gpu_tracked",
       "background_cpu_pct",
       "contention_threshold_pct",
+      "idle_power_w",
+      "gross_energy_kwh",
+      "gross_emissions_kg",
+      "gross_energy_uj_per_inference",
       "inferences",
       "energy_uj_per_inference",
       "emissions_ng_per_inference",
@@ -694,7 +814,11 @@
       "energy_uj_per_inference",
       "gpu_energy_kwh",
       "gpu_tracked",
+      "gross_emissions_kg",
+      "gross_energy_kwh",
+      "gross_energy_uj_per_inference",
       "hardware",
+      "idle_power_w",
       "inferences",
       "mean_latency_ms",
       "measurement_mode",
@@ -959,6 +1083,78 @@
         ]
       },
       {
+        "name": "Gross Energy Consumed",
+        "variant": "fp32",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy Consumed",
+        "variant": "int8",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy per Inference",
+        "variant": "fp32",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy per Inference",
+        "variant": "int8",
+        "unit": "µJ",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Idle Baseline Power",
+        "variant": "fp32",
+        "unit": "W",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Idle Baseline Power",
+        "variant": "int8",
+        "unit": "W",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
         "name": "Mean Latency",
         "variant": "fp32",
         "unit": "ms",
@@ -1085,6 +1281,10 @@
       "gpu_tracked",
       "background_cpu_pct",
       "contention_threshold_pct",
+      "idle_power_w",
+      "gross_energy_kwh",
+      "gross_emissions_kg",
+      "gross_energy_uj_per_inference",
       "inferences",
       "energy_uj_per_inference",
       "emissions_ng_per_inference",
@@ -1116,7 +1316,11 @@
       "energy_uj_per_inference",
       "gpu_energy_kwh",
       "gpu_tracked",
+      "gross_emissions_kg",
+      "gross_energy_kwh",
+      "gross_energy_uj_per_inference",
       "hardware",
+      "idle_power_w",
       "inferences",
       "mean_latency_ms",
       "measurement_mode",
