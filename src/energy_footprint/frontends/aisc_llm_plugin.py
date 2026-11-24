@@ -287,7 +287,9 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
     def _measure(self, workload, config: LlmConfigForm, model_name: str, settings):
         from ..core.measure import idle_baseline, measure
 
-        self.report_progress(TaskProgress(progress=0.0, extra={"desc": "Reading the idle machine"}))
+        # After the warm-up requests, so progress doesn't go back
+        done = config.warmup_requests / (config.warmup_requests + len(workload.prompts) * config.repetitions)
+        self.report_progress(TaskProgress(progress=done, extra={"desc": "Reading the idle machine"}))
         baseline = idle_baseline(settings, config.idle_baseline_seconds)
         self.logger.info(
             "Idle baseline: %.0f%% CPU, %.1f W over %.1f s",

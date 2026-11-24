@@ -1,0 +1,32 @@
+# Optional AISC compose override: an Ollama LLM server next to the eval worker, so the LLM Energy plugin can
+# MEASURE it ("Where the Model Runs" = same_machine). It runs on the same Docker host (on Docker Desktop: the
+# same Linux VM) as the worker, which is the machine CodeCarbon measures in "machine" tracking mode.
+#
+# Usage, from the AISC repo (add it after the other compose files, e.g. at the end of run.sh's list):
+#   docker compose ... -f /path/to/aisc-plugin-energy/deploy/docker-compose.ollama.yml up -d ollama
+#   docker compose ... exec ollama ollama pull llama3.2:1b
+# Then, in the AISC webapp, add an LLM component to the AI System with the endpoint URL
+#   http://ollama:11434/v1
+# and a placeholder secret: AISC requires one for every LLM component, and Ollama ignores it. The model
+# dropdown lists the pulled models.
+#
+# Notes:
+# - CPU only. Whole-machine energy includes everything else on the host or VM; the plugin reads the idle
+#   machine first and reports how much of the energy is idle draw.
+# - Models are kept in the ollama-models volume, so they survive restarts.
+# - On Docker Desktop, give the VM enough memory for the model (about 2-3 GB for a 1B model).
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.16
+    container_name: aisc-ollama
+    networks:
+      - backend
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      # Keep the model loaded between requests, so measured requests don't include loading it
+      OLLAMA_KEEP_ALIVE: "30m"
+
+volumes:
+  ollama-models:

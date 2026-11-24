@@ -145,7 +145,8 @@ def test_the_report_opens_with_the_estimate_and_its_inputs():
     assert "are estimates, not measurements" in report
     assert "estimated per output token from a model of the serving hardware, not measured" in report
     assert "comparisons between variants mostly reflect run time" not in report
-    assert "| 0.3 J |" in report and "| 2.1 s |" in report
+    assert "| 0.3 J |" in report and "| 2.1 s |" in report and "| 83.3 kWh | 8.75 kg |" in report
+    assert "Here the per-token values are scaled" in report and "Mean latency per call" in report
     assert "1 pass in" in report and "VirtualApple" not in report
     assert "20 requests, 312 input tokens, 4,000 output tokens (served by llama3.2:3b)" in report
     assert "| Where the model runs | remote |" in report

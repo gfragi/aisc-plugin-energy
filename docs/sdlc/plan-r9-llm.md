@@ -201,3 +201,29 @@ One commit each. After every commit, these pass and are reported: `uv run pytest
 
 Comparing two LLMs in one run (a second optional `llm` input), streaming and time-to-first-token,
 quality scoring of answers (use the LLM Evaluation plugin), and GPU measurement of the LLM server.
+
+## Results of the by-hand check (2026-11-23)
+
+Local AISC on Docker Desktop (Apple Silicon; the eval worker runs under x86 emulation and reports a
+*VirtualApple* CPU). `llama3.2:1b` was served by Ollama 0.40.16 (`deploy/docker-compose.ollama.yml`, CPU only,
+arm64), with 20 built-in prompts, max 64 output tokens and 2 warm-up requests. Country GRC: the worker's
+CodeCarbon 3.3.3 gives 315.09 g CO2eq/kWh.
+
+| | Same machine (measured) | Remote (estimated) |
+|---|---|---|
+| `measurement_mode` | `estimated-tdp` (no hardware counters in the VM) | `estimated-per-token` |
+| Energy per output token | 16.7 J | 0.29 J (EcoLogits: 1 H100, PUE 1.2; size 1B read from the name) |
+| Emissions per output token | 1,460 µg CO2eq | 25.4 µg CO2eq |
+| Requests / output tokens | 20 / 1,142 | 20 / 1,142 |
+| Mean latency, throughput | 19.3 s, 3.0 tokens/s | 11.9 s, 4.8 tokens/s |
+| Power | 49.4 W average, 13.9 W idle (28% of the energy); idle CPU 6%, reliable | — |
+| Monitoring export | 1 event, HTTP 200 from the partner endpoint | 1 event, HTTP 200 |
+
+The remote figure matches a hand calculation from EcoLogits' constants (0.177 J GPU + 0.113 J server per
+token). The gap to the measured CPU figure (about 58x) is expected: the estimate assumes a batched data-centre
+GPU, while the measurement is a laptop CPU serving one request at a time.
+
+Found and fixed during the check: progress went back to 0% while reading the idle machine, and the report's
+scale table used ONNX wording and units for per-token runs. Found in AISC: an LLM component needs a secret,
+so a keyless server (Ollama) needs a placeholder secret (documented in the README).
+

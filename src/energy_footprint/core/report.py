@@ -423,10 +423,23 @@ def _variant_row(v: "VariantOutput") -> str:
             energy = f"{per_unit / 1e6:.3g} J"
         if m.mean_latency_ms >= 1000:
             latency = f"{m.mean_latency_ms / 1000:.3g} s"
+    energy_scaled, emissions_scaled = f"{energy_wh:.3g} Wh", f"{emissions_g:.3g} g"
+    if m.unit != "inference":
+        energy_scaled = _with_prefix(energy_wh, ("Wh", "kWh", "MWh", "GWh"))
+        emissions_scaled = _with_prefix(emissions_g, ("g", "kg", "t", "kt"))
     return (
-        f"| {m.variant} | {energy} | {energy_wh:.3g} Wh | {emissions_g:.3g} g "
+        f"| {m.variant} | {energy} | {energy_scaled} | {emissions_scaled} "
         f"| {latency} | {m.throughput:,.0f} | {quality} |"
     )
+
+
+def _with_prefix(value: float, units: tuple[str, ...]) -> str:
+    """1.5e6 Wh -> '1.5 MWh': steps of 1000 through `units`."""
+    index = 0
+    while abs(value) >= 1000 and index < len(units) - 1:
+        value /= 1000
+        index += 1
+    return f"{value:.3g} {units[index]}"
 
 
 def _settings_section(output: "EvaluationOutput") -> list[str]:
@@ -555,11 +568,15 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
     lines += [
         "## The numbers at scale",
         "",
-        f"Per-{unit} values are tiny, so here they are scaled to {scaled}:",
+        (
+            f"Per-{unit} values are tiny, so here they are scaled to {scaled}:"
+            if inference
+            else f"Here the per-{unit} values are scaled to {scaled}:"
+        ),
         "",
         (
             f"| Variant | Energy per {unit} | Energy per {SCALE_LABEL} | CO2 per {SCALE_LABEL} "
-            f"| Mean latency (batch) | Throughput ({'rows' if inference else plural(unit)}/s) | Quality |"
+            f"| {'Mean latency (batch)' if inference else 'Mean latency per call'} | Throughput ({'rows' if inference else plural(unit)}/s) | Quality |"
         ),
         "|---|---|---|---|---|---|---|",
         *(_variant_row(v) for v in variants),
@@ -597,8 +614,8 @@ def interpret(output: "EvaluationOutput", *, charts: bool = True) -> str:
     if "VirtualApple" in cpu_model and first.estimate_basis is None:
         lines.append(
             "- The CPU reports as *VirtualApple*: the eval worker ran x86 code under emulation on Apple "
-            "Silicon. Latency and energy differ from native hardware, and the INT8 vs FP32 comparison may "
-            "too."
+            "Silicon. Latency and energy differ from native hardware"
+            + (", and the INT8 vs FP32 comparison may too." if inference else ".")
         )
 
     lines += ["", *_settings_section(output)]

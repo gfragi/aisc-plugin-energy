@@ -14,6 +14,11 @@ You give it a model and a test dataset. It runs the model over the dataset repea
 Every result says whether the energy was **measured** by hardware counters or **estimated**, and where the
 **carbon intensity** came from. You can always tell how much to trust a number.
 
+A second plugin in the same package, **LLM Energy & Carbon Footprint**, does the same for an LLM behind an
+OpenAI-compatible endpoint: energy and CO2 per output token, **measured** when the model runs on the same
+machine, **estimated** (and labelled so) when it runs elsewhere. See
+[Evaluating an LLM in AISC](#evaluating-an-llm-in-aisc).
+
 Based on the thesis prototype
 [energy-aware-logging-mechanism](https://github.com/neokol/energy-aware-logging-mechanism).
 For how it works inside, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
@@ -202,6 +207,60 @@ that explains the run in plain language:
   how many passes ran, and a note when the eval worker ran under x86 emulation.
 - **Reading the charts.** What each chart shows and how to read it.
 
+## Evaluating an LLM in AISC
+
+Enable **LLM Energy & Carbon Footprint** (same package, `energy-footprint`) on a project. It sends prompts
+to an LLM behind an OpenAI-compatible endpoint (OpenAI, vLLM, Ollama, llama.cpp, ...) and reports energy
+and emissions per output token (or per request), with latency, throughput and token counts.
+
+1. **Add the LLM.** In the AI System's settings, add a component of type *LLM (OpenAI-compatible
+   endpoint)* with its URL, e.g. `http://ollama:11434/v1` or `https://api.openai.com/v1`. If it needs an
+   API key, store the key as a project **Secret** and pick that secret on the component. The plugin reads
+   it from the Secret and sends it only to that endpoint; it is never shown, logged or stored.
+   AISC requires a secret for every LLM component, so for a server without keys (Ollama, a local vLLM)
+   store any placeholder, e.g. `ollama`, as a project Secret and pick it.
+2. **Create an evaluation**, pick the LLM component and a model (AISC lists the endpoint's models).
+3. **Prompts** are optional. Without a dataset, 20 built-in generic prompts are used. With one, *Prompt
+   Template* fills `{{column}}` from each row, the same format as the LLM Evaluation plugin, so you can use
+   the same dataset for answer quality there.
+4. **Choose *Where the Model Runs*:**
+
+| | `remote` (default) | `same_machine` |
+|---|---|---|
+| When | the endpoint runs elsewhere: a provider, another server | the endpoint runs on the eval worker's machine, e.g. an Ollama container next to it |
+| Energy | **estimated** per token with the [EcoLogits](https://ecologits.ai) method, from the model's size | **measured**: the whole machine with CodeCarbon, after reading the idle machine |
+| `measurement_mode` | `estimated-per-token` (or `-per-request`) | `measured-*` or `estimated-tdp`, as for ONNX models |
+| You set | *Model Size* if the name doesn't state it (`llama3.2:3b` does), or your own *Energy per 1000 Output Tokens* | *Minimum Measurement Time* (30-60 s for numbers you report) |
+
+**The estimate** follows EcoLogits: per request, the GPU energy for its output tokens on enough NVIDIA H100
+80GB GPUs to hold the model (16-bit weights), plus the server's share over the generation time, times a
+PUE of 1.2. It is an order of magnitude for a typical data centre, not your provider's real figure; the
+report opens with **"Estimated, not measured"** and lists every input. EcoLogits publishes no uncertainty
+range, so none is shown.
+
+**On Docker Desktop (macOS, Windows), `same_machine` only works for a server in a container** next to
+the worker: the worker runs in a Linux VM and can't see a model served on the computer itself (e.g. via
+`host.docker.internal`). Use `remote` for that. `deploy/docker-compose.ollama.yml` adds an Ollama
+container on the AISC network:
+
+```bash
+cd <aisc>
+./run.sh -f /path/to/aisc-plugin-energy/deploy/docker-compose.ollama.yml up -d ollama
+./run.sh -f /path/to/aisc-plugin-energy/deploy/docker-compose.ollama.yml exec ollama ollama pull llama3.2:1b
+```
+
+Then add an LLM component with URL `http://ollama:11434/v1` and a placeholder secret (Ollama ignores it).
+
+**Measured runs** read the machine's CPU use and power for *Idle Baseline* seconds (default 10) before
+sending any request. The result is unreliable when the idle machine is already busier than the contention
+threshold, and the report says how much of the measured energy is idle draw. Whole-machine energy counts
+everything on the machine, so run it when nothing else is.
+
+**Results**: Energy and Emissions per Token (J, µg CO2eq), Energy Consumed, CO2 Emissions, Mean and P95
+Latency per request (s), Throughput (tokens/s), Requests, Output and Input Tokens, Carbon Intensity; for
+measured runs also Average Power, Idle Baseline Power, Background CPU Load and Reliable Measurements.
+The report files are the same three as for ONNX models.
+
 ## Choosing the settings
 
 Each evaluation has a config form. Every field has a description in the form; this section explains how
@@ -276,6 +335,17 @@ int8), linked by a run ID the plugin creates. Each event is one JSON POST:
 - `metrics` has the figures under their `energy_summary.csv` names, every quality metric under a plain key
   (`Accuracy` → `accuracy`, `R²` → `r2`), and the INT8 saving on the INT8 event.
 - `started_at` / `ended_at` span the whole evaluation and are the same on every event of a run.
+
+The LLM plugin sends **one event per run**, with `unit` `token` (or `request`) and metric keys named after
+the unit, plus how an estimate was made:
+
+```json
+{"run_id": "…", "model": "llama3.2:3b", "dataset": "builtin-prompts-20:5d0c1e2a", "variant": "llama3.2:3b",
+ "measurement_mode": "estimated-per-token", "unit": "token",
+ "estimate_basis": {"method": "ecologits", "model_size_b_params": 3.0, "gpus": 1, "pue": 1.2, "...": "..."},
+ "metrics": {"energy_j_per_token": 0.18, "emissions_ug_per_token": 5.3, "mean_latency_s": 2.1,
+             "tokens_per_s": 95, "requests": 20, "input_tokens": 312, "output_tokens": 4000, "...": "..."}}
+```
 
 **What you see.** The report gets one line under "How the numbers were obtained", e.g. "Monitoring
 export: sent 2 events … Run ID …", and the evaluation gets a `monitoring_export.json` artifact with the
@@ -406,6 +476,14 @@ dataset. Upload the dataset the model was trained on, and set the target column 
 model. With the sample data, pair `classification_mlp.onnx` with `classification_test.csv`, or
 `regression_mlp.onnx` with `regression_test.csv`.
 
+**"The size of '…' can't be read from its name"** (LLM plugin, remote). Set *Model Size (billion
+parameters)* in the evaluation settings, or *Energy per 1000 Output Tokens* if your provider publishes a
+figure.
+
+**"The reply … has no token counts"** (LLM plugin). The endpoint doesn't return `usage` in its replies, so
+tokens can't be counted. OpenAI, vLLM, Ollama and llama.cpp do; check the URL points at the
+OpenAI-compatible API (usually ending in `/v1`).
+
 ## Development
 
 ```bash
@@ -413,6 +491,11 @@ uv sync --dev
 uv run pytest            # tests generate their own sample models
 uv run ruff check . && uv run ruff format --check .
 ```
+
+The LLM plugin's tests run against a local fake endpoint, which you can also start by hand to try the
+plugin without a model: `uv run python scripts/fake_openai_server.py --port 8099` (then use
+`http://127.0.0.1:8099/v1`). The AISC contract has two baselines, `tests/contract/baseline.json` (ONNX)
+and `tests/contract/llm_baseline.json`; `scripts/contract_snapshot.py --check` compares both.
 
 Keep heavy imports (numpy, pandas, onnxruntime, codecarbon, requests) **inside functions**. The AISC
 backend imports the plugin to build its forms without installing these dependencies.

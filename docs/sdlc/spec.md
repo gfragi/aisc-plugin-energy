@@ -78,7 +78,7 @@ time for contention; measurement-mode and intensity-source labelling. The only c
 5. Repeated trials (R7). Draft plan: `plan-5-trials.md`.
 6. Later: adapter discovery via entry points (`energy_footprint.adapters`).
 7. Monitoring export from the AISC plugin (R8). Plan: `plan-export.md`. Done.
-8. LLM evaluation in AISC (R9). Next.
+8. LLM evaluation in AISC (R9). Plan: `plan-r9-llm.md`. Done; checked by hand in the local AISC on 2026-11-23 (results in the plan).
 
 Out of scope for now: image/text adapters, separate repositories, AISC report format changes, sending
 from the CLI.
