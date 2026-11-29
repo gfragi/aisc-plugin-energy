@@ -11,6 +11,11 @@ from conftest import FAST_CONFIG, load
 
 from energy_footprint.core.carbon import IntensitySource
 
+# The ONNX plugin's runs here are 0.2 s, shorter than CodeCarbon's sampling: a real idle read on a busy desktop can
+# come out as high as the run and mark it unreliable (tested in test_energy_boundary.py). These tests check the
+# plugin's plumbing, so they get a fixed, quiet idle reading.
+pytestmark = pytest.mark.usefixtures("quiet_idle")
+
 
 def by_name(measures, name, variant=None):
     return [m for m in measures if m.name == name and (variant is None or m.dimensions["variant"] == variant)]

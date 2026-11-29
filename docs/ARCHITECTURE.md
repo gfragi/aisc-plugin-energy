@@ -85,7 +85,7 @@ also has a description in the form, and the report lists the values each run use
 | `min_duration_seconds` | 5 | Minimum measurement time. Passes repeat until **both** this time and `repetitions` are reached, because very short runs give unreliable energy readings. |
 | `batch_size` | 0 | Rows per `session.run` call. 0 means the whole dataset in one batch. Energy per inference depends strongly on it. |
 | `contention_threshold_pct` | 10 | Energy and latency results are marked unreliable (error, `contention = true`) when other work uses more than this % of the machine's CPU. |
-| `tracking_mode` | `process` | `process` counts only the evaluation's share of the machine; `machine` counts the whole machine. |
+| `idle_baseline_seconds` | 10 | The idle machine's power is read this long before the first variant; energy is reported above it and gross. Measuring is always in CodeCarbon's `machine` mode (CPU package + RAM). |
 | `country_iso_code` | none | Overrides the project's country for this evaluation (3-letter code, e.g. `GRC`). |
 | `carbon_intensity_g_per_kwh` | none | Overrides the carbon intensity for this evaluation. |
 | `send_to_monitoring` | `true` | Sends one event per variant to the project's monitoring endpoint, when one is set. |
@@ -493,15 +493,17 @@ for it. The carbon intensity is the user's or live value, else CodeCarbon's coun
 
 **Why the idle baseline.** In machine mode the LLM server is another process, so "machine minus this
 process" would count the server's own work as background load. The plugin reads the idle machine first,
-judges contention on that, and reports the idle power. Whole-machine energy includes idle draw and every
-other process; the report says what share is idle draw.
+judges contention on that, and subtracts the idle power: energy is reported above idle and gross. The
+gross energy covers the CPU package and RAM of the machine, so it includes every other process; the report
+says what share is idle draw.
 
 **Outputs.** Per-unit measures from `core/measures.py` `PER_UNIT_METRICS`:
 - Energy per Token (J) and Emissions per Token (µg CO2eq);
 - latency per request (s);
 - throughput (tokens/s);
 - request and token counts;
-- measured runs only: Average Power, Idle Baseline Power, Background CPU Load and Reliable Measurements.
+- measured runs only: Gross Energy Consumed, Gross Energy per Token, Average Power, Idle Baseline Power,
+  Background CPU Load and Reliable Measurements.
 
 The interpretation report opens estimated runs with "Estimated, not measured" and the method's inputs. The
 monitoring export sends one event with `unit` `token` or `request`, per-unit metric keys and

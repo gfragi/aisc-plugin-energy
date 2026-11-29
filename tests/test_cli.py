@@ -11,7 +11,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = "examples/sklearn_batch_sizes.py:variants"
-FAST = ["--seconds", "0.3", "--repetitions", "1", "--warmup", "1", "--contention-threshold", "100", "--quiet"]
+FAST = [
+    "--seconds", "0.3", "--repetitions", "1", "--warmup", "1", "--contention-threshold", "100", "--idle-baseline", "2",
+    "--quiet",
+]  # fmt: skip
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess:

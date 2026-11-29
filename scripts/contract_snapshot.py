@@ -30,7 +30,13 @@ from energy_footprint import InferenceEnergyPlugin, LlmEnergyPlugin
 BASELINE = Path(__file__).resolve().parent.parent / "tests" / "contract" / "baseline.json"
 LLM_BASELINE = BASELINE.with_name("llm_baseline.json")
 # Short runs; threshold 100% so background load never flags a run and the report's shape is stable
-FAST = {"warmup_runs": 1, "repetitions": 3, "min_duration_seconds": 0.2, "contention_threshold_pct": 100}
+FAST = {
+    "warmup_runs": 1,
+    "repetitions": 3,
+    "min_duration_seconds": 0.2,
+    "contention_threshold_pct": 100,
+    "idle_baseline_seconds": 2,
+}
 SCENARIOS = {
     "classification_int8": ("classification", {"target_feature": "target", "compare_int8": True}),
     "regression_fp32": ("regression", {"target_feature": "target", "compare_int8": False}),

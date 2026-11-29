@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .measure import measure
+from .measure import idle_baseline, measure
 from .quality import QualityMetric, quality_result
 from .result import CONTENTION_THRESHOLD_PCT, VariantOutput
 
@@ -34,6 +34,7 @@ def measure_variants(
     on_pass: Callable[[int, str, int, float], None] | None = None,
     quality: Sequence[QualityMetric] = (),
     on_measured: Callable[[int, VariantOutput], None] | None = None,
+    idle_baseline_s: float = 0.0,
 ) -> list[VariantOutput]:
     """Measure each variant in turn, then score it with every quality metric (the first is the primary one).
 
@@ -41,7 +42,15 @@ def measure_variants(
     that fails is logged and left out of that variant's results.
     Callbacks: `on_pass(index, variant name, passes, elapsed seconds)` during measurement, at most every
     0.5 s; `on_measured(index, output)` once each variant is done.
+    `idle_baseline_s`: when > 0, the idle machine is read for this long before the first variant, and its power
+    is subtracted from every variant's energy (gross energy is kept beside it). Use with `tracking_mode="machine"`,
+    so gross and idle are read over the same boundary.
     """
+    idle = idle_baseline(settings, idle_baseline_s) if idle_baseline_s > 0 else None
+    if idle is not None:
+        logger.info(
+            "Idle baseline: %.1f W over %.1f s (%.0f%% CPU)", idle.power_w, idle.duration_s, idle.machine_cpu_pct
+        )
     outputs = []
     for index, variant in enumerate(variants):
         workload = variant.build()
@@ -58,6 +67,7 @@ def measure_variants(
             min_duration_s=min_duration_s,
             contention_threshold_pct=contention_threshold_pct,
             on_pass=pass_progress if on_pass is not None else None,
+            idle=idle,
         )
         qualities = []
         for metric in quality:

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from ..adapters.onnx_tabular import OnnxModel
 from ..core.carbon import resolve_intensity
 from ..core.measure import TrackerSettings
-from ..core.measures import CONTENTION_SENSITIVE, METRICS, contention_error, measure_rows
+from ..core.measures import CONTENTION_SENSITIVE, METRICS, contention_error, idle_reached_text, measure_rows
 
 # Re-exported: the AISC contract's measure definitions live in core.measures
 __all__ = ["CONTENTION_SENSITIVE", "METRICS", "InferenceEnergyPlugin", "contention_error"]
@@ -168,7 +168,8 @@ class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigFor
         settings = TrackerSettings(
             country_iso_code=(config.country_iso_code or country or DEFAULT_COUNTRY).upper(),
             region=region,
-            tracking_mode=config.tracking_mode.value,
+            # Gross energy over one boundary on every host; the idle baseline gives the part above idle
+            tracking_mode="machine",
             pue=self._number_setting(PUE_SETTING) or 1.0,
             carbon_intensity_g_per_kwh=intensity.forced_g_per_kwh,
             cpu_power_watts=self._number_setting(CPU_POWER_SETTING),
@@ -205,7 +206,9 @@ class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigFor
                 measurement.inferences,
                 measurement.measurement_mode,
             )
-            if measurement.contention:
+            if measurement.idle_reached_run:
+                self.logger.warning("%s: unreliable: %s.", variant, idle_reached_text(measurement))
+            if measurement.busy_background:
                 self.logger.warning(
                     "%s: other work used %.0f%% of the machine's CPU during measurement (threshold %.0f%%), "
                     "so energy and latency are skewed and marked unreliable. Other plugins in the same evaluation and other "
@@ -231,6 +234,7 @@ class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigFor
                 on_pass=on_pass,
                 quality=quality,
                 on_measured=on_measured,
+                idle_baseline_s=config.idle_baseline_seconds,
             )
         except ValueError as e:
             label = next((c for c in df.columns if str(c).strip().lower() in LABEL_COLUMNS), None)

@@ -209,7 +209,7 @@ Local AISC on Docker Desktop (Apple Silicon; the eval worker runs under x86 emul
 arm64), with 20 built-in prompts, max 64 output tokens and 2 warm-up requests. Country GRC: the worker's
 CodeCarbon 3.3.3 gives 315.09 g CO2eq/kWh.
 
-| | Same machine (measured) | Remote (estimated) |
+| | Same machine (CodeCarbon; estimated from TDP here, not measured) | Remote (estimated) |
 |---|---|---|
 | `measurement_mode` | `estimated-tdp` (no hardware counters in the VM) | `estimated-per-token` |
 | Energy per output token | 16.7 J | 0.29 J (EcoLogits: 1 H100, PUE 1.2; size 1B read from the name) |

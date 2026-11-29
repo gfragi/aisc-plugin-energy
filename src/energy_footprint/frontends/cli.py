@@ -36,7 +36,7 @@ from ..core import (
     resolve_intensity,
     summary_csv,
 )
-from ..core.measures import METRICS, measure_rows
+from ..core.measures import METRICS, idle_reached_text, measure_rows
 from ..core.report import plural
 from ..core.result import CONTENTION_THRESHOLD_PCT
 from ..core.run import measure_variants
@@ -53,7 +53,8 @@ class CliConfig:
     repetitions: int
     min_duration_seconds: float
     contention_threshold_pct: float
-    tracking_mode: str = "process"
+    idle_baseline_seconds: float = 0.0
+    tracking_mode: str = "machine"
 
 
 def load_target(target: str) -> Any:
@@ -130,11 +131,14 @@ def _print_table(output: EvaluationOutput) -> None:
         print(f"{label:<32}" + "".join(f"{s:>{width}.4g}" if s is not None else f"{'—':>{width}}" for s in scores))
     unreliable = [v.measurement for v in output.variants if v.measurement.contention]
     for m in unreliable:
-        print(
-            f"\n! {m.variant}: other work used {m.background_cpu_pct:.0f}% of the machine's CPU while measuring "
-            f"(threshold {m.contention_threshold_pct:.0f}%), so its results are not reliable. Re-run with "
-            "nothing else running."
-        )
+        if m.idle_reached_run:
+            print(f"\n! {m.variant}: not reliable: {idle_reached_text(m)}.")
+        if m.busy_background:
+            print(
+                f"\n! {m.variant}: other work used {m.background_cpu_pct:.0f}% of the machine's CPU while measuring "
+                f"(threshold {m.contention_threshold_pct:.0f}%), so its results are not reliable. Re-run with "
+                "nothing else running."
+            )
 
 
 def measure_command(args: argparse.Namespace) -> int:
@@ -153,7 +157,9 @@ def measure_command(args: argparse.Namespace) -> int:
         carbon_intensity_g_per_kwh=intensity.forced_g_per_kwh,
         cpu_power_watts=args.cpu_power,
     )
-    config = CliConfig(args.warmup, args.repetitions, args.seconds, args.contention_threshold)
+    config = CliConfig(
+        args.warmup, args.repetitions, args.seconds, args.contention_threshold, idle_baseline_seconds=args.idle_baseline
+    )
 
     def on_pass(index: int, name: str, passes: int, elapsed: float) -> None:
         total = len(comparison.variants)
@@ -169,6 +175,7 @@ def measure_command(args: argparse.Namespace) -> int:
         contention_threshold_pct=config.contention_threshold_pct,
         on_pass=None if args.quiet else on_pass,
         quality=comparison.quality,
+        idle_baseline_s=config.idle_baseline_seconds,
     )
     output = EvaluationOutput(intensity, results, config, settings)
 
@@ -200,6 +207,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=CONTENTION_THRESHOLD_PCT,
         help="Background CPU %% above which results are unreliable (default 10; 20-30 on a busy desktop)",
+    )
+    m.add_argument(
+        "--idle-baseline",
+        type=float,
+        default=10.0,
+        help="Seconds to read the idle machine before measuring; energy is reported above it and gross "
+        "(default 10; 0 = no idle read, gross only)",
     )
     m.add_argument("--country", default="LUX", help="ISO 3-letter country for the carbon intensity (default LUX)")
     m.add_argument("--intensity", type=float, help="Your grid's carbon intensity in gCO2eq/kWh")

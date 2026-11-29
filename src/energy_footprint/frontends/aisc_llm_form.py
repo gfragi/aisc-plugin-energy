@@ -43,7 +43,8 @@ class LlmConfigForm(BaseModel):
         description="'remote' (default): the endpoint runs elsewhere, so energy is ESTIMATED per token from the "
         "model size (EcoLogits method) and labelled as an estimate; latency and tokens are measured. "
         "'same_machine': the endpoint runs on the same machine as the AISC eval worker, e.g. an Ollama "
-        "container next to it, so the whole machine's energy is MEASURED. On Docker Desktop (macOS, Windows) "
+        "container next to it, so energy is read with CodeCarbon: CPU package (RAPL, or estimated from TDP without "
+        "hardware counters) + RAM (estimated), reported above idle and gross. On Docker Desktop (macOS, Windows) "
         "a model served on the computer itself, e.g. via host.docker.internal, is outside the worker's VM and "
         "can't be measured: choose 'remote' for it.",
     )

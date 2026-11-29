@@ -162,7 +162,7 @@ def test_a_measured_report_explains_the_idle_baseline():
     assert "## Estimated, not measured" not in report
     assert "Before measuring, with no requests, the machine used at most 3%" in report
     share = 8.0 * 40.0 / (4000 * 0.3) * 100
-    assert f"about {share:.0f}% of the measured energy" in report
+    assert f"includes this idle draw, about {share:.0f}% of it" in report
 
 
 def test_csv_and_json_carry_the_basis_details_and_idle_figures():

@@ -9,6 +9,9 @@ __all__ = ["FORM_UI_SCHEMA", "ConfigForm", "TaskType", "TrackingMode"]
 
 
 class TrackingMode(str, enum.Enum):
+    """CodeCarbon's tracking modes. No longer a form setting: the plugin always measures in machine mode and
+    subtracts an idle baseline, so measured and estimated energy share one boundary. Kept for imports."""
+
     PROCESS = "process"
     MACHINE = "machine"
 
@@ -96,12 +99,14 @@ class ConfigForm(BaseModel):
         "evaluations) uses more than this share of the machine's CPU. Keep 10% in AISC; raise it to 20-30% "
         "for local runs on a desktop, where idle background load is often 10-25%.",
     )
-    tracking_mode: TrackingMode = Field(
-        default=TrackingMode.PROCESS,
-        title="Tracking Mode",
-        description="'process' (recommended) counts only the evaluation's share of the machine's power, "
-        "which is what you want to compare models. 'machine' counts the whole machine, including idle "
-        "power and other work; use it only on a dedicated machine to measure the full server footprint.",
+    idle_baseline_seconds: float = Field(
+        default=10.0,
+        ge=2,
+        le=300,
+        title="Idle Baseline (s)",
+        description="The machine's power is read for this long before measuring, with no inference running. "
+        "Energy is reported above this idle draw (the existing energy measures) and gross, idle included "
+        "(the Gross Energy measures), on every host.",
     )
     country_iso_code: str | None = Field(
         default=None,
