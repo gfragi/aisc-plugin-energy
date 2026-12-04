@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "aisc-plugin-interface>=0.3.0",
+    # Not imported directly: requests trusts its CA bundle. Older bundles trust compromised emSign CAs
+    # (GHSA-6q48-6c7w-9gw2). A floor here, because the AISC worker installs without uv.lock.
+    "certifi>=2026.10.18",
     "codecarbon>=3.3.1,<4",
     "numpy>=2.4.1",
     "onnx>=1.20.1",
