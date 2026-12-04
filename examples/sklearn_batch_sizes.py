@@ -6,7 +6,7 @@ Any Python model works the same way: wrap the call that does the work in a `Call
 thing you want to compare (batch size, model, precision, gallery size, ...). Quality metrics are
 optional: a built-in one (`Accuracy`, `R2`) or your own, as a `MetricFunction` or any object with a
 `name` and a `score(workload)`.
-""" 
+"""
 
 from energy_footprint.adapters.callable import CallableVariant
 from energy_footprint.core import Accuracy, Comparison, MetricFunction
