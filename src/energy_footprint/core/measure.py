@@ -213,7 +213,7 @@ def idle_baseline(settings: TrackerSettings, seconds: float) -> IdleBaseline:
         return float(kwh) * KWH_TO_J / duration if duration > 0 else 0.0
 
     return IdleBaseline(
-        machine_cpu_pct=(after[0] - before[0]) / total * 100 if total > 0 else 0.0,
+        machine_cpu_pct=min(100.0, max(0.0, (after[0] - before[0]) / total * 100)) if total > 0 else 0.0,
         power_w=power(data.energy_consumed),
         duration_s=duration,
         cpu_power_w=power(data.cpu_energy),
