@@ -60,7 +60,7 @@ Form (`frontends/aisc_llm_form.py`):
 | `warmup_requests` | 2 | not measured |
 | `repetitions` | 1 | passes over the prompts |
 | `min_duration_seconds` | 30 | measured mode only |
-| `idle_baseline_seconds` | 10 | measured mode only; 0 turns it off |
+| `idle_baseline_seconds` | 10 | measured mode only; 2-300 s. It can't be turned off: without it the LLM server's own work would count as background load |
 | `contention_threshold_pct` | 10 | measured mode: idle machine CPU above this marks the run unreliable |
 | `model_size_b_params` | none | used by the estimate; guessed from the model name (`llama3.2:3b` gives 3), and the report says when it was guessed |
 | `wh_per_1000_tokens` | none | estimate override: when set, the formula isn't used |
@@ -176,6 +176,7 @@ One commit each. After every commit, these pass and are reported: `uv run pytest
 | Whole-machine energy includes idle draw and other containers | Idle baseline power is reported; contention is flagged from the idle CPU; documented |
 | Changing `measure()` alters ONNX results | Defaults unchanged; the contract test, the 137 existing tests and the golden outputs pass after each commit |
 | The API key leaks | Read only via `get_secret(llm.secret_key)`; tests check it is absent from logs, artifacts and `monitoring_export.json` |
+| A project points two settings at the same secret | The LLM key is never sent to Electricity Maps or as the monitoring key: when they are equal, that service gets nothing and the report says why |
 | AISC doesn't show the new class under the existing 0.1.0 | Restart the local stack (`./run.sh`) so the loader re-imports the package; checked by hand |
 | A slow remote endpoint makes runs long | `max_tokens`, `repetitions=1` and the request timeout by default; progress is reported per request |
 
@@ -200,3 +201,29 @@ One commit each. After every commit, these pass and are reported: `uv run pytest
 
 Comparing two LLMs in one run (a second optional `llm` input), streaming and time-to-first-token,
 quality scoring of answers (use the LLM Evaluation plugin), and GPU measurement of the LLM server.
+
+## Results of the by-hand check (2026-11-23)
+
+Local AISC on Docker Desktop (Apple Silicon; the eval worker runs under x86 emulation and reports a
+*VirtualApple* CPU). `llama3.2:1b` was served by Ollama 0.40.16 (`deploy/docker-compose.ollama.yml`, CPU only,
+arm64), with 20 built-in prompts, max 64 output tokens and 2 warm-up requests. Country GRC: the worker's
+CodeCarbon 3.3.3 gives 315.09 g CO2eq/kWh.
+
+| | Same machine (CodeCarbon; estimated from TDP here, not measured) | Remote (estimated) |
+|---|---|---|
+| `measurement_mode` | `estimated-tdp` (no hardware counters in the VM) | `estimated-per-token` |
+| Energy per output token | 16.7 J | 0.29 J (EcoLogits: 1 H100, PUE 1.2; size 1B read from the name) |
+| Emissions per output token | 1,460 µg CO2eq | 25.4 µg CO2eq |
+| Requests / output tokens | 20 / 1,142 | 20 / 1,142 |
+| Mean latency, throughput | 19.3 s, 3.0 tokens/s | 11.9 s, 4.8 tokens/s |
+| Power | 49.4 W average, 13.9 W idle (28% of the energy); idle CPU 6%, reliable | — |
+| Monitoring export | 1 event, HTTP 200 from the partner endpoint | 1 event, HTTP 200 |
+
+The remote figure matches a hand calculation from EcoLogits' constants (0.177 J GPU + 0.113 J server per
+token). The gap to the measured CPU figure (about 58x) is expected: the estimate assumes a batched data-centre
+GPU, while the measurement is a laptop CPU serving one request at a time.
+
+Found and fixed during the check: progress went back to 0% while reading the idle machine, and the report's
+scale table used ONNX wording and units for per-token runs. Found in AISC: an LLM component needs a secret,
+so a keyless server (Ollama) needs a placeholder secret (documented in the README).
+

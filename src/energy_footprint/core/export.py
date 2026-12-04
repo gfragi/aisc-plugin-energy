@@ -28,6 +28,8 @@ METRIC_KEYS = (
     "energy_uj_per_inference",
     "emissions_ng_per_inference",
     "energy_kwh",
+    "gross_energy_kwh",
+    "gross_energy_uj_per_inference",
     "emissions_kg",
     "mean_latency_ms",
     "p95_latency_ms",
@@ -57,7 +59,12 @@ def _per_unit_metrics(v: Any) -> dict[str, float]:
         "carbon_intensity_g_per_kwh": m.carbon_intensity_g_per_kwh,
     }
     if m.estimate_basis is None:
-        metrics.update(average_power_w=m.average_power_w, background_cpu_pct=m.background_cpu_pct)
+        metrics.update(
+            average_power_w=m.average_power_w,
+            background_cpu_pct=m.background_cpu_pct,
+            gross_energy_kwh=m.gross_kwh,
+            **{f"gross_energy_j_per_{unit}": m.gross_kwh * 3_600_000 / m.inferences if m.inferences else 0.0},
+        )
         if m.idle_power_w is not None:
             metrics["idle_power_w"] = m.idle_power_w
     for key in DETAIL_KEYS:
@@ -86,10 +93,9 @@ def build_events(
     version: str,
     source: str = SOURCE,
 ) -> list[dict[str, Any]]:
-    """One event per variant. started_at / ended_at span the whole run, the same on every event."""
+    """One event per variant. started_at / ended_at are that variant's own measured window, so a reader can
+    match it with other energy readings of the same time (e.g. the host's monitoring)."""
     measurements = [v.measurement for v in output.variants]
-    starts = [m.started_at for m in measurements if m.started_at]
-    ends = [m.ended_at for m in measurements if m.ended_at]
     baseline = next((m for m in measurements if m.variant == "fp32"), None)
 
     events = []
@@ -98,6 +104,8 @@ def build_events(
         if m.unit == "inference":
             summary = m.summary()
             metrics: dict[str, Any] = {key: float(summary[key]) for key in METRIC_KEYS}
+            if m.idle_power_w is not None:
+                metrics["idle_power_w"] = float(m.idle_power_w)
         else:
             metrics = _per_unit_metrics(v)
         for q in v.qualities:
@@ -118,8 +126,8 @@ def build_events(
             "model": model,
             "dataset": dataset,
             "variant": m.variant,
-            "started_at": min(starts) if starts else None,
-            "ended_at": max(ends) if ends else None,
+            "started_at": m.started_at,
+            "ended_at": m.ended_at,
             "measurement_mode": m.measurement_mode,
             "intensity_source": output.intensity.source.value,
             "reliable": not m.contention,

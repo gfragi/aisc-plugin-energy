@@ -2,6 +2,7 @@
 country-average lookup used by estimates."""
 
 import importlib
+from types import SimpleNamespace
 
 import pytest
 
@@ -86,9 +87,11 @@ def test_estimate_times_the_work_and_labels_the_result():
     assert not m.contention
     assert m.estimate_basis == {"method": "user-wh-per-unit", "wh_per_unit": 0.001}
     assert m.started_at and m.ended_at
-    # The basis and idle figures stay out of the reports' keys
-    for key in ("estimate_basis", "idle_cpu_pct", "idle_power_w"):
+    # The basis and idle CPU stay out of the reports' keys; idle power is a report key (R10), empty for an estimate
+    for key in ("estimate_basis", "idle_cpu_pct"):
         assert key not in m.summary()
+    assert m.summary()["idle_power_w"] is None
+    assert m.summary()["gross_energy_kwh"] == m.energy_kwh
 
 
 def test_estimate_passes_each_batch_its_units_and_latency():
@@ -110,6 +113,18 @@ def test_idle_baseline_reads_the_machine_without_our_work():
     assert 0 <= baseline.machine_cpu_pct <= 100
     assert baseline.power_w >= 0
     assert baseline.duration_s >= 0.5
+
+
+@pytest.mark.parametrize(("busy_after", "expected"), [(9.999999999, 0.0), (21.0, 100.0)])
+def test_idle_baseline_clamps_cpu_percentage(monkeypatch, busy_after, expected):
+    data = SimpleNamespace(duration=1.0, energy_consumed=0.0, cpu_energy=0.0, ram_energy=0.0, gpu_energy=0.0)
+    tracker = SimpleNamespace(start=lambda: None, stop=lambda: None, final_emissions_data=data)
+    monkeypatch.setattr(measure_module, "create_tracker", lambda settings: tracker)
+    cpu_times = iter([(10.0, 100.0), (busy_after, 110.0)])
+    monkeypatch.setattr(measure_module, "_machine_cpu_seconds", lambda times: next(cpu_times))
+    monkeypatch.setattr(measure_module.time, "sleep", lambda seconds: None)
+
+    assert idle_baseline(SETTINGS, 0.6).machine_cpu_pct == expected
 
 
 def test_background_load_comes_from_the_idle_baseline_when_given():

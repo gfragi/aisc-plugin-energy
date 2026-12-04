@@ -1,0 +1,1227 @@
+{
+  "remote_estimate_token": {
+    "measures": [
+      {
+        "name": "CO2 Emissions",
+        "variant": "llama3.2:3b",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "llama3.2:3b",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Token",
+        "variant": "llama3.2:3b",
+        "unit": "µg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "llama3.2:3b",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Token",
+        "variant": "llama3.2:3b",
+        "unit": "J",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Input Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Output Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Requests",
+        "variant": "llama3.2:3b",
+        "unit": null,
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "llama3.2:3b",
+        "unit": "tokens/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      }
+    ],
+    "artifacts": [
+      "energy_report.json",
+      "energy_summary.csv",
+      "results_interpretation.md"
+    ],
+    "csv_header": [
+      "variant",
+      "passes",
+      "rows",
+      "duration_s",
+      "energy_kwh",
+      "cpu_energy_kwh",
+      "ram_energy_kwh",
+      "gpu_energy_kwh",
+      "emissions_kg",
+      "cpu_utilization_pct",
+      "measurement_mode",
+      "gpu_tracked",
+      "background_cpu_pct",
+      "contention_threshold_pct",
+      "idle_power_w",
+      "gross_energy_kwh",
+      "gross_emissions_kg",
+      "gross_energy_uj_per_inference",
+      "inferences",
+      "energy_uj_per_inference",
+      "emissions_ng_per_inference",
+      "average_power_w",
+      "carbon_intensity_g_per_kwh",
+      "mean_latency_ms",
+      "p95_latency_ms",
+      "throughput",
+      "contention",
+      "intensity_source",
+      "estimate_method",
+      "estimate_model_size_b_params",
+      "estimate_model_size_source",
+      "estimate_gpus",
+      "estimate_gpu",
+      "estimate_batch_size",
+      "estimate_pue",
+      "requests",
+      "input_tokens",
+      "output_tokens",
+      "served_models"
+    ],
+    "json_keys": [
+      "intensity_source",
+      "unit",
+      "variants"
+    ],
+    "json_variant_keys": [
+      "average_power_w",
+      "background_cpu_pct",
+      "batch_latencies_s",
+      "carbon_intensity_g_per_kwh",
+      "contention",
+      "contention_threshold_pct",
+      "cpu_energy_kwh",
+      "cpu_utilization_pct",
+      "details",
+      "duration_s",
+      "emissions_kg",
+      "emissions_ng_per_inference",
+      "energy_kwh",
+      "energy_uj_per_inference",
+      "estimate_basis",
+      "gpu_energy_kwh",
+      "gpu_tracked",
+      "gross_emissions_kg",
+      "gross_energy_kwh",
+      "gross_energy_uj_per_inference",
+      "hardware",
+      "idle_power_w",
+      "inferences",
+      "mean_latency_ms",
+      "measurement_mode",
+      "p95_latency_ms",
+      "passes",
+      "quality",
+      "ram_energy_kwh",
+      "rows",
+      "throughput",
+      "variant"
+    ],
+    "json_hardware_keys": [],
+    "interpretation_headings": [
+      "# What these results mean",
+      "## Estimated, not measured",
+      "## Can you trust them?",
+      "## The numbers at scale",
+      "## How the numbers were obtained",
+      "## Settings used",
+      "## Reading the charts"
+    ]
+  },
+  "remote_estimate_request": {
+    "measures": [
+      {
+        "name": "CO2 Emissions",
+        "variant": "llama3.2:3b",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "llama3.2:3b",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Request",
+        "variant": "llama3.2:3b",
+        "unit": "µg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "llama3.2:3b",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Request",
+        "variant": "llama3.2:3b",
+        "unit": "J",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Input Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Output Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Requests",
+        "variant": "llama3.2:3b",
+        "unit": null,
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "llama3.2:3b",
+        "unit": "requests/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      }
+    ],
+    "artifacts": [
+      "energy_report.json",
+      "energy_summary.csv",
+      "results_interpretation.md"
+    ],
+    "csv_header": [
+      "variant",
+      "passes",
+      "rows",
+      "duration_s",
+      "energy_kwh",
+      "cpu_energy_kwh",
+      "ram_energy_kwh",
+      "gpu_energy_kwh",
+      "emissions_kg",
+      "cpu_utilization_pct",
+      "measurement_mode",
+      "gpu_tracked",
+      "background_cpu_pct",
+      "contention_threshold_pct",
+      "idle_power_w",
+      "gross_energy_kwh",
+      "gross_emissions_kg",
+      "gross_energy_uj_per_inference",
+      "inferences",
+      "energy_uj_per_inference",
+      "emissions_ng_per_inference",
+      "average_power_w",
+      "carbon_intensity_g_per_kwh",
+      "mean_latency_ms",
+      "p95_latency_ms",
+      "throughput",
+      "contention",
+      "intensity_source",
+      "estimate_method",
+      "estimate_model_size_b_params",
+      "estimate_model_size_source",
+      "estimate_gpus",
+      "estimate_gpu",
+      "estimate_batch_size",
+      "estimate_pue",
+      "requests",
+      "input_tokens",
+      "output_tokens",
+      "served_models"
+    ],
+    "json_keys": [
+      "intensity_source",
+      "unit",
+      "variants"
+    ],
+    "json_variant_keys": [
+      "average_power_w",
+      "background_cpu_pct",
+      "batch_latencies_s",
+      "carbon_intensity_g_per_kwh",
+      "contention",
+      "contention_threshold_pct",
+      "cpu_energy_kwh",
+      "cpu_utilization_pct",
+      "details",
+      "duration_s",
+      "emissions_kg",
+      "emissions_ng_per_inference",
+      "energy_kwh",
+      "energy_uj_per_inference",
+      "estimate_basis",
+      "gpu_energy_kwh",
+      "gpu_tracked",
+      "gross_emissions_kg",
+      "gross_energy_kwh",
+      "gross_energy_uj_per_inference",
+      "hardware",
+      "idle_power_w",
+      "inferences",
+      "mean_latency_ms",
+      "measurement_mode",
+      "p95_latency_ms",
+      "passes",
+      "quality",
+      "ram_energy_kwh",
+      "rows",
+      "throughput",
+      "variant"
+    ],
+    "json_hardware_keys": [],
+    "interpretation_headings": [
+      "# What these results mean",
+      "## Estimated, not measured",
+      "## Can you trust them?",
+      "## The numbers at scale",
+      "## How the numbers were obtained",
+      "## Settings used",
+      "## Reading the charts"
+    ]
+  },
+  "remote_user_figure": {
+    "measures": [
+      {
+        "name": "CO2 Emissions",
+        "variant": "llama3.2:3b",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "llama3.2:3b",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Token",
+        "variant": "llama3.2:3b",
+        "unit": "µg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "llama3.2:3b",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Token",
+        "variant": "llama3.2:3b",
+        "unit": "J",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Input Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Output Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Requests",
+        "variant": "llama3.2:3b",
+        "unit": null,
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "llama3.2:3b",
+        "unit": "tokens/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      }
+    ],
+    "artifacts": [
+      "energy_report.json",
+      "energy_summary.csv",
+      "results_interpretation.md"
+    ],
+    "csv_header": [
+      "variant",
+      "passes",
+      "rows",
+      "duration_s",
+      "energy_kwh",
+      "cpu_energy_kwh",
+      "ram_energy_kwh",
+      "gpu_energy_kwh",
+      "emissions_kg",
+      "cpu_utilization_pct",
+      "measurement_mode",
+      "gpu_tracked",
+      "background_cpu_pct",
+      "contention_threshold_pct",
+      "idle_power_w",
+      "gross_energy_kwh",
+      "gross_emissions_kg",
+      "gross_energy_uj_per_inference",
+      "inferences",
+      "energy_uj_per_inference",
+      "emissions_ng_per_inference",
+      "average_power_w",
+      "carbon_intensity_g_per_kwh",
+      "mean_latency_ms",
+      "p95_latency_ms",
+      "throughput",
+      "contention",
+      "intensity_source",
+      "estimate_method",
+      "estimate_wh_per_1000_tokens",
+      "requests",
+      "input_tokens",
+      "output_tokens",
+      "served_models"
+    ],
+    "json_keys": [
+      "intensity_source",
+      "unit",
+      "variants"
+    ],
+    "json_variant_keys": [
+      "average_power_w",
+      "background_cpu_pct",
+      "batch_latencies_s",
+      "carbon_intensity_g_per_kwh",
+      "contention",
+      "contention_threshold_pct",
+      "cpu_energy_kwh",
+      "cpu_utilization_pct",
+      "details",
+      "duration_s",
+      "emissions_kg",
+      "emissions_ng_per_inference",
+      "energy_kwh",
+      "energy_uj_per_inference",
+      "estimate_basis",
+      "gpu_energy_kwh",
+      "gpu_tracked",
+      "gross_emissions_kg",
+      "gross_energy_kwh",
+      "gross_energy_uj_per_inference",
+      "hardware",
+      "idle_power_w",
+      "inferences",
+      "mean_latency_ms",
+      "measurement_mode",
+      "p95_latency_ms",
+      "passes",
+      "quality",
+      "ram_energy_kwh",
+      "rows",
+      "throughput",
+      "variant"
+    ],
+    "json_hardware_keys": [],
+    "interpretation_headings": [
+      "# What these results mean",
+      "## Estimated, not measured",
+      "## Can you trust them?",
+      "## The numbers at scale",
+      "## How the numbers were obtained",
+      "## Settings used",
+      "## Reading the charts"
+    ]
+  },
+  "same_machine_measured": {
+    "measures": [
+      {
+        "name": "Average Power",
+        "variant": "llama3.2:3b",
+        "unit": "W",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Background CPU Load",
+        "variant": "llama3.2:3b",
+        "unit": "percent",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "CO2 Emissions",
+        "variant": "llama3.2:3b",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "llama3.2:3b",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Token",
+        "variant": "llama3.2:3b",
+        "unit": "µg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "llama3.2:3b",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Token",
+        "variant": "llama3.2:3b",
+        "unit": "J",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy Consumed",
+        "variant": "llama3.2:3b",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Gross Energy per Token",
+        "variant": "llama3.2:3b",
+        "unit": "J",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Idle Baseline Power",
+        "variant": "llama3.2:3b",
+        "unit": "W",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Input Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Output Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Reliable Measurements",
+        "variant": null,
+        "unit": "%",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source"
+        ]
+      },
+      {
+        "name": "Requests",
+        "variant": "llama3.2:3b",
+        "unit": null,
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "llama3.2:3b",
+        "unit": "tokens/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      }
+    ],
+    "artifacts": [
+      "energy_report.json",
+      "energy_summary.csv",
+      "results_interpretation.md"
+    ],
+    "csv_header": [
+      "variant",
+      "passes",
+      "rows",
+      "duration_s",
+      "energy_kwh",
+      "cpu_energy_kwh",
+      "ram_energy_kwh",
+      "gpu_energy_kwh",
+      "emissions_kg",
+      "cpu_utilization_pct",
+      "measurement_mode",
+      "gpu_tracked",
+      "background_cpu_pct",
+      "contention_threshold_pct",
+      "idle_power_w",
+      "gross_energy_kwh",
+      "gross_emissions_kg",
+      "gross_energy_uj_per_inference",
+      "inferences",
+      "energy_uj_per_inference",
+      "emissions_ng_per_inference",
+      "average_power_w",
+      "carbon_intensity_g_per_kwh",
+      "mean_latency_ms",
+      "p95_latency_ms",
+      "throughput",
+      "contention",
+      "intensity_source",
+      "idle_cpu_pct",
+      "requests",
+      "input_tokens",
+      "output_tokens",
+      "served_models"
+    ],
+    "json_keys": [
+      "intensity_source",
+      "unit",
+      "variants"
+    ],
+    "json_variant_keys": [
+      "average_power_w",
+      "background_cpu_pct",
+      "batch_latencies_s",
+      "carbon_intensity_g_per_kwh",
+      "contention",
+      "contention_threshold_pct",
+      "cpu_energy_kwh",
+      "cpu_utilization_pct",
+      "details",
+      "duration_s",
+      "emissions_kg",
+      "emissions_ng_per_inference",
+      "energy_kwh",
+      "energy_uj_per_inference",
+      "gpu_energy_kwh",
+      "gpu_tracked",
+      "gross_emissions_kg",
+      "gross_energy_kwh",
+      "gross_energy_uj_per_inference",
+      "hardware",
+      "idle_cpu_pct",
+      "idle_power_w",
+      "inferences",
+      "mean_latency_ms",
+      "measurement_mode",
+      "p95_latency_ms",
+      "passes",
+      "quality",
+      "ram_energy_kwh",
+      "rows",
+      "throughput",
+      "variant"
+    ],
+    "json_hardware_keys": [
+      "codecarbon_version",
+      "country_iso_code",
+      "cpu_count",
+      "cpu_model",
+      "gpu_count",
+      "gpu_model",
+      "os",
+      "pue",
+      "ram_total_size_gb",
+      "region",
+      "tracking_mode"
+    ],
+    "interpretation_headings": [
+      "# What these results mean",
+      "## Can you trust them?",
+      "## The numbers at scale",
+      "## How the numbers were obtained",
+      "## Settings used",
+      "## Reading the charts"
+    ]
+  },
+  "prompts_dataset": {
+    "measures": [
+      {
+        "name": "CO2 Emissions",
+        "variant": "llama3.2:3b",
+        "unit": "mg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Carbon Intensity",
+        "variant": "llama3.2:3b",
+        "unit": "g CO2eq/kWh",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Emissions per Token",
+        "variant": "llama3.2:3b",
+        "unit": "µg CO2eq",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy Consumed",
+        "variant": "llama3.2:3b",
+        "unit": "Wh",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Energy per Token",
+        "variant": "llama3.2:3b",
+        "unit": "J",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Input Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Mean Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Output Tokens",
+        "variant": "llama3.2:3b",
+        "unit": "tokens",
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "P95 Latency",
+        "variant": "llama3.2:3b",
+        "unit": "s",
+        "direction": "lower",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Requests",
+        "variant": "llama3.2:3b",
+        "unit": null,
+        "direction": "neutral",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      },
+      {
+        "name": "Throughput",
+        "variant": "llama3.2:3b",
+        "unit": "tokens/s",
+        "direction": "higher",
+        "dimensions": [
+          "contention",
+          "intensity_source",
+          "measurement_mode",
+          "variant"
+        ]
+      }
+    ],
+    "artifacts": [
+      "energy_report.json",
+      "energy_summary.csv",
+      "results_interpretation.md"
+    ],
+    "csv_header": [
+      "variant",
+      "passes",
+      "rows",
+      "duration_s",
+      "energy_kwh",
+      "cpu_energy_kwh",
+      "ram_energy_kwh",
+      "gpu_energy_kwh",
+      "emissions_kg",
+      "cpu_utilization_pct",
+      "measurement_mode",
+      "gpu_tracked",
+      "background_cpu_pct",
+      "contention_threshold_pct",
+      "idle_power_w",
+      "gross_energy_kwh",
+      "gross_emissions_kg",
+      "gross_energy_uj_per_inference",
+      "inferences",
+      "energy_uj_per_inference",
+      "emissions_ng_per_inference",
+      "average_power_w",
+      "carbon_intensity_g_per_kwh",
+      "mean_latency_ms",
+      "p95_latency_ms",
+      "throughput",
+      "contention",
+      "intensity_source",
+      "estimate_method",
+      "estimate_model_size_b_params",
+      "estimate_model_size_source",
+      "estimate_gpus",
+      "estimate_gpu",
+      "estimate_batch_size",
+      "estimate_pue",
+      "requests",
+      "input_tokens",
+      "output_tokens",
+      "served_models"
+    ],
+    "json_keys": [
+      "intensity_source",
+      "unit",
+      "variants"
+    ],
+    "json_variant_keys": [
+      "average_power_w",
+      "background_cpu_pct",
+      "batch_latencies_s",
+      "carbon_intensity_g_per_kwh",
+      "contention",
+      "contention_threshold_pct",
+      "cpu_energy_kwh",
+      "cpu_utilization_pct",
+      "details",
+      "duration_s",
+      "emissions_kg",
+      "emissions_ng_per_inference",
+      "energy_kwh",
+      "energy_uj_per_inference",
+      "estimate_basis",
+      "gpu_energy_kwh",
+      "gpu_tracked",
+      "gross_emissions_kg",
+      "gross_energy_kwh",
+      "gross_energy_uj_per_inference",
+      "hardware",
+      "idle_power_w",
+      "inferences",
+      "mean_latency_ms",
+      "measurement_mode",
+      "p95_latency_ms",
+      "passes",
+      "quality",
+      "ram_energy_kwh",
+      "rows",
+      "throughput",
+      "variant"
+    ],
+    "json_hardware_keys": [],
+    "interpretation_headings": [
+      "# What these results mean",
+      "## Estimated, not measured",
+      "## Can you trust them?",
+      "## The numbers at scale",
+      "## How the numbers were obtained",
+      "## Settings used",
+      "## Reading the charts"
+    ]
+  }
+}

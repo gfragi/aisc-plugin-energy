@@ -45,18 +45,50 @@ class MeasurementResult:
     # When the measured window started and ended (UTC, ISO 8601). Not part of the reports.
     started_at: str | None = None
     ended_at: str | None = None
-    # Idle machine before measuring, when the work ran in another process (see core.measure.idle_baseline).
-    # Not part of the reports.
+    # Idle machine before measuring (see core.measure.idle_baseline): its CPU use, when the work ran in another
+    # process (not part of the reports), and its power, whenever it was read (None otherwise).
     idle_cpu_pct: float | None = None
     idle_power_w: float | None = None
     # How an estimated (not measured) energy was obtained: method and inputs (see core.estimate).
     # Not part of the reports.
     estimate_basis: dict[str, Any] | None = None
+    # What CodeCarbon read, idle included, when an idle baseline was subtracted (see core.measure.measure).
+    # energy_kwh, the component energies and emissions_kg are then above idle. None = no idle read: gross is
+    # the reported energy itself.
+    gross_energy_kwh: float | None = None
+    gross_emissions_kg: float | None = None
+    # The idle reading's CPU power was as high as the run's own, so the energy above idle can't be told apart
+    # from noise (it floored to 0). Usually other work ran during the idle read. Not part of the reports.
+    idle_reached_run: bool = False
+
+    @property
+    def gross_kwh(self) -> float:
+        """Energy with the idle machine included; equals energy_kwh when no idle baseline was subtracted."""
+        return self.gross_energy_kwh if self.gross_energy_kwh is not None else self.energy_kwh
+
+    @property
+    def gross_kg(self) -> float:
+        return self.gross_emissions_kg if self.gross_emissions_kg is not None else self.emissions_kg
+
+    @property
+    def idle_energy_kwh(self) -> float:
+        """The part of the gross energy that the idle machine would have used anyway."""
+        return max(self.gross_kwh - self.energy_kwh, 0.0)
+
+    @property
+    def gross_energy_uj_per_inference(self) -> float:
+        return self.gross_kwh * KWH_TO_UJ / self.inferences if self.inferences else 0.0
+
+    @property
+    def busy_background(self) -> bool:
+        """Whether other work competed for the CPU during measurement (e.g. other plugins in the evaluation)."""
+        return self.background_cpu_pct > self.contention_threshold_pct
 
     @property
     def contention(self) -> bool:
-        """Whether other work competed for the CPU during measurement (e.g. other plugins in the evaluation)."""
-        return self.background_cpu_pct > self.contention_threshold_pct
+        """Whether the energy figures are unreliable: other work competed for the CPU, or the idle reading was as
+        high as the run's (see idle_reached_run). Both mean other load skewed the numbers."""
+        return self.busy_background or self.idle_reached_run
 
     @property
     def inferences(self) -> int:
@@ -73,11 +105,13 @@ class MeasurementResult:
 
     @property
     def average_power_w(self) -> float:
-        return self.energy_kwh * 3_600_000 / self.duration_s if self.duration_s > 0 else 0.0
+        """Gross: the mean power draw, idle included."""
+        return self.gross_kwh * 3_600_000 / self.duration_s if self.duration_s > 0 else 0.0
 
     @property
     def carbon_intensity_g_per_kwh(self) -> float:
-        return self.emissions_kg * 1000 / self.energy_kwh if self.energy_kwh > 0 else 0.0
+        # From the gross figures, which are never 0 when anything ran (above idle can be)
+        return self.gross_kg * 1000 / self.gross_kwh if self.gross_kwh > 0 else 0.0
 
     @property
     def latencies_sampled(self) -> bool:
@@ -115,9 +149,12 @@ class MeasurementResult:
         data.pop("started_at")
         data.pop("ended_at")
         data.pop("idle_cpu_pct")
-        data.pop("idle_power_w")
         data.pop("estimate_basis")
+        data.pop("idle_reached_run")
         data.update(
+            gross_energy_kwh=self.gross_kwh,
+            gross_emissions_kg=self.gross_kg,
+            gross_energy_uj_per_inference=self.gross_energy_uj_per_inference,
             inferences=self.inferences,
             energy_uj_per_inference=self.energy_uj_per_inference,
             emissions_ng_per_inference=self.emissions_ng_per_inference,

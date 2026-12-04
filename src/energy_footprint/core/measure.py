@@ -66,7 +66,10 @@ class Variant(Protocol):
 class TrackerSettings:
     country_iso_code: str
     region: str | None = None
-    tracking_mode: str = "process"
+    # "machine": gross energy of the CPU package (RAPL, or TDP x machine load) + RAM (estimated), so measured
+    # and estimated hosts share one boundary; subtract an idle baseline for the part above idle.
+    # "process" scales the estimate by this process's CPU share but leaves RAPL readings gross.
+    tracking_mode: str = "machine"
     pue: float = 1.0
     carbon_intensity_g_per_kwh: float | None = None
     cpu_power_watts: float | None = None
@@ -166,6 +169,24 @@ class IdleBaseline:
     machine_cpu_pct: float
     power_w: float
     duration_s: float
+    # The same power by component, as CodeCarbon splits it; None = not split (power_w is all CPU)
+    cpu_power_w: float | None = None
+    ram_power_w: float | None = None
+    gpu_power_w: float | None = None
+
+    def component_power_w(self) -> tuple[float, float, float]:
+        """(CPU, RAM, GPU) idle power; without a split, all of it is counted as CPU."""
+        if self.cpu_power_w is None:
+            return self.power_w, 0.0, 0.0
+        return self.cpu_power_w, self.ram_power_w or 0.0, self.gpu_power_w or 0.0
+
+
+KWH_TO_J = 3_600_000
+
+
+def above_idle(gross_kwh: float, idle_power_w: float, duration_s: float) -> float:
+    """Energy above the idle machine: gross minus idle power over the same time, never below 0."""
+    return max(gross_kwh - idle_power_w * duration_s / KWH_TO_J, 0.0)
 
 
 def idle_baseline(settings: TrackerSettings, seconds: float) -> IdleBaseline:
@@ -187,10 +208,17 @@ def idle_baseline(settings: TrackerSettings, seconds: float) -> IdleBaseline:
     data = tracker.final_emissions_data
     total = after[1] - before[1]
     duration = float(data.duration)
+
+    def power(kwh: float) -> float:
+        return float(kwh) * KWH_TO_J / duration if duration > 0 else 0.0
+
     return IdleBaseline(
-        machine_cpu_pct=(after[0] - before[0]) / total * 100 if total > 0 else 0.0,
-        power_w=float(data.energy_consumed) * 3_600_000 / duration if duration > 0 else 0.0,
+        machine_cpu_pct=min(100.0, max(0.0, (after[0] - before[0]) / total * 100)) if total > 0 else 0.0,
+        power_w=power(data.energy_consumed),
         duration_s=duration,
+        cpu_power_w=power(data.cpu_energy),
+        ram_power_w=power(data.ram_energy),
+        gpu_power_w=power(data.gpu_energy),
     )
 
 
@@ -268,6 +296,7 @@ def measure(
     contention_threshold_pct: float = CONTENTION_THRESHOLD_PCT,
     on_pass: Callable[[int, float], None] | None = None,
     background_from: IdleBaseline | None = None,
+    idle: IdleBaseline | None = None,
 ) -> MeasurementResult:
     """Run repeated passes of a workload while CodeCarbon tracks energy.
 
@@ -277,6 +306,8 @@ def measure(
 
     `background_from`: when the work runs in another process (e.g. an LLM server on this machine), other
     work's load is taken from this idle baseline instead of the machine's use minus this process's.
+    `idle`: subtract this idle machine's power from the energy, per component. The result's energy and emissions
+    are then above idle, and its gross_* fields keep what CodeCarbon read. Without it, gross is all there is.
     """
     runner = PassRunner(workload)
     runner.warm_up(warmup_runs)
@@ -317,17 +348,30 @@ def measure(
         tracker, cpu_power_forced=getattr(tracker, "_force_cpu_power", None) is not None
     )
     units = runner.units
+    duration = float(data.duration)
+    gross_kwh = float(data.energy_consumed)
+    gross_kg = float(data.emissions)
+    cpu_kwh, ram_kwh, gpu_kwh = float(data.cpu_energy), float(data.ram_energy), float(data.gpu_energy)
+    energy_kwh, emissions_kg = gross_kwh, gross_kg
+    if idle is not None:
+        idle_cpu_w, idle_ram_w, idle_gpu_w = idle.component_power_w()
+        cpu_kwh = above_idle(cpu_kwh, idle_cpu_w, duration)
+        ram_kwh = above_idle(ram_kwh, idle_ram_w, duration)
+        gpu_kwh = above_idle(gpu_kwh, idle_gpu_w, duration)
+        energy_kwh = cpu_kwh + ram_kwh + gpu_kwh
+        emissions_kg = gross_kg * energy_kwh / gross_kwh if gross_kwh > 0 else 0.0
+    idle_reading = idle or background_from
     return MeasurementResult(
         variant=variant,
         passes=passes,
         # Units per pass; for ONNX the dataset's rows
         rows=units // passes if passes else 0,
-        duration_s=float(data.duration),
-        energy_kwh=float(data.energy_consumed),
-        cpu_energy_kwh=float(data.cpu_energy),
-        ram_energy_kwh=float(data.ram_energy),
-        gpu_energy_kwh=float(data.gpu_energy),
-        emissions_kg=float(data.emissions),
+        duration_s=duration,
+        energy_kwh=energy_kwh,
+        cpu_energy_kwh=cpu_kwh,
+        ram_energy_kwh=ram_kwh,
+        gpu_energy_kwh=gpu_kwh,
+        emissions_kg=emissions_kg,
         cpu_utilization_pct=cpu_utilization_pct,
         measurement_mode=mode,
         gpu_tracked=gpu_tracked,
@@ -341,7 +385,11 @@ def measure(
         ended_at=ended_at,
         unit=workload.unit,
         idle_cpu_pct=background_from.machine_cpu_pct if background_from is not None else None,
-        idle_power_w=background_from.power_w if background_from is not None else None,
+        idle_power_w=idle_reading.power_w if idle_reading is not None else None,
+        gross_energy_kwh=gross_kwh if idle is not None else None,
+        gross_emissions_kg=gross_kg if idle is not None else None,
+        # The CPU part floored at 0: the idle machine read at least as much as the run
+        idle_reached_run=idle is not None and float(data.cpu_energy) > 0 and cpu_kwh == 0.0,
         hardware={
             "os": data.os,
             "cpu_model": data.cpu_model,

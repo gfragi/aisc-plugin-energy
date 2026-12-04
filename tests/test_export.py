@@ -50,11 +50,14 @@ def test_one_event_per_variant_with_the_sandbox_fields():
     events = _events()
 
     assert [e["variant"] for e in events] == ["fp32", "int8"]
+    # Each variant's own measured window (R10), so it can be matched with other readings of that time
+    assert [(e["started_at"], e["ended_at"]) for e in events] == [
+        ("2026-11-08T17:00:00.000Z", "2026-11-08T17:00:05.000Z"),
+        ("2026-11-08T17:00:06.000Z", "2026-11-08T17:00:11.000Z"),
+    ]
     for e in events:
         assert {"run_id", "model", "dataset", "started_at", "ended_at", "metrics"} <= set(e)
         assert e["run_id"] == "run-1" and e["source"] == "energy-footprint" and e["source_version"] == "0.2.0"
-        # The run's span: first start to last end, the same on every event
-        assert (e["started_at"], e["ended_at"]) == ("2026-11-08T17:00:00.000Z", "2026-11-08T17:00:11.000Z")
         assert set(METRIC_KEYS) <= set(e["metrics"])
 
 
@@ -206,6 +209,14 @@ def test_no_key_sends_no_key_header(server):
 
 
 # ---------------------------------------------------------------- the AISC plugin sends after measuring
+
+
+# The plugin's 0.2 s runs here get a fixed, quiet idle reading (see conftest.quiet_idle): a noisy real one can
+# floor the energy above idle to 0, and these tests check what is sent, not the measurement.
+@pytest.fixture(autouse=True)
+def _quiet_idle_for_plugin_runs(request):
+    if "plugin" in request.fixturenames:
+        request.getfixturevalue("quiet_idle")
 
 
 def _run_plugin(plugin, sample, settings, config=None):

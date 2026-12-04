@@ -5,6 +5,11 @@ make predictions on a test dataset, and how much CO2 that energy causes. It can 
 quantized copy of the model, so you can see whether quantization saves energy and what it costs in
 accuracy.
 
+The same package has a second plugin, **LLM Energy & Carbon Footprint**, for an LLM behind an
+OpenAI-compatible endpoint ([section 9](#9-the-llm-plugin)). Sections 2-6 describe the ONNX plugin; both
+share the measurement core, the carbon-intensity resolution, the project settings and the monitoring
+export.
+
 It builds on the idea in the thesis prototype
 [energy-aware-logging-mechanism](https://github.com/neokol/energy-aware-logging-mechanism)
 (CodeCarbon around ONNX inference, FP32 vs INT8), repackaged as a standard AISC evaluation plugin.
@@ -17,6 +22,7 @@ It builds on the idea in the thesis prototype
 - [6. Carbon intensity](#6-carbon-intensity)
 - [7. Code map](#7-code-map)
 - [8. Limitations](#8-limitations)
+- [9. The LLM plugin](#9-the-llm-plugin)
 
 ---
 
@@ -79,7 +85,7 @@ also has a description in the form, and the report lists the values each run use
 | `min_duration_seconds` | 5 | Minimum measurement time. Passes repeat until **both** this time and `repetitions` are reached, because very short runs give unreliable energy readings. |
 | `batch_size` | 0 | Rows per `session.run` call. 0 means the whole dataset in one batch. Energy per inference depends strongly on it. |
 | `contention_threshold_pct` | 10 | Energy and latency results are marked unreliable (error, `contention = true`) when other work uses more than this % of the machine's CPU. |
-| `tracking_mode` | `process` | `process` counts only the evaluation's share of the machine; `machine` counts the whole machine. |
+| `idle_baseline_seconds` | 10 | The idle machine's power is read this long before the first variant; energy is reported above it and gross. Measuring is always in CodeCarbon's `machine` mode (CPU package + RAM). |
 | `country_iso_code` | none | Overrides the project's country for this evaluation (3-letter code, e.g. `GRC`). |
 | `carbon_intensity_g_per_kwh` | none | Overrides the carbon intensity for this evaluation. |
 | `send_to_monitoring` | `true` | Sends one event per variant to the project's monitoring endpoint, when one is set. |
@@ -357,24 +363,32 @@ flowchart TD
 src/energy_footprint/
 ├── __init__.py              exports InferenceEnergyPlugin
 ├── core/                    how we measure: no ONNX or AISC imports (enforced by tests/test_core_boundary.py)
-│   ├── measure.py           Workload protocol; warm-up, measured loop, CodeCarbon tracker, mode and contention
+│   ├── measure.py           Workload protocol; PassRunner (warm-up, timed passes); CodeCarbon tracker, mode and
+│   │                        contention; idle_baseline() for work in another process
+│   ├── estimate.py          estimate(): timed passes without a tracker, energy from a model; llm_energy_wh()
+│   │                        (EcoLogits); results labelled estimated-per-<unit> with their basis
 │   ├── result.py            MeasurementResult, VariantOutput, EvaluationOutput, unit constants
-│   ├── carbon.py            carbon intensity resolution, Electricity Maps lookup
+│   ├── carbon.py            carbon intensity resolution, Electricity Maps lookup, country average without a tracker
 │   ├── quality.py           QualityMetric protocol; Accuracy, R2, TaskQuality, MetricFunction; QualityResult
 │   ├── export.py            monitoring events (one per variant) and send_events(): POST with X-Api-Key, never raises
 │   ├── measures.py          METRICS and measure_rows(): the measures as rows (AISC names them "Model Quality",
-│   │                        the CLI by each metric), contention errors, Reliable Measurements
+│   │                        the CLI by each metric), contention errors, Reliable Measurements;
+│   │                        PER_UNIT_METRICS and per_unit_measure_rows() for per-token / per-request runs
 │   ├── run.py               measure_variants(): build, measure and score each variant in turn; Comparison
 │   └── report.py            energy_summary.csv, energy_report.json, results_interpretation.md (INT8 verdict,
 │                            comparison of any variants, unit wording)
 ├── adapters/                what we measure: model libraries inside functions only, no AISC (same test)
 │   ├── onnx_tabular.py      DataFrame → ONNX feeds, batching, OnnxModel and its INT8 copy,
 │   │                        OnnxWorkload (one unit = one predicted row), OnnxVariant ("fp32", "int8")
-│   └── callable.py          any Python function as a workload: CallableVariant(name, fn, data, ...)
+│   ├── callable.py          any Python function as a workload: CallableVariant(name, fn, data, ...)
+│   └── openai_chat.py       an LLM behind an OpenAI-compatible endpoint: one request per prompt, output tokens
+│                            from `usage`; {{column}} prompt templates, built-in prompts, model-size guess
 └── frontends/               where it runs
-    ├── aisc_plugin.py       the AISC plugin: inputs, settings, form logic, evaluate, metrics, charts,
-    │                        sending results to the project's monitoring endpoint
-    ├── aisc_form.py         Pydantic config model behind the evaluation form
+    ├── aisc_plugin.py       the AISC ONNX plugin: inputs, form logic, evaluate, metrics, charts
+    ├── aisc_llm_plugin.py   the AISC LLM plugin: llm + prompts inputs, estimate or measure, metrics, charts
+    ├── aisc_settings.py     project settings shared by both plugins, their checks, the monitoring send
+    ├── aisc_form.py         Pydantic config model behind the ONNX evaluation form
+    ├── aisc_llm_form.py     Pydantic config model behind the LLM evaluation form
     ├── aisc_inputs.py       AISC input providers: CSV / Parquet → DataFrame, ONNX bytes → OnnxModel
     └── cli.py               standalone runner: `energy-footprint measure file.py:variants` (no AISC imports);
                              writes the three reports and measures.json
@@ -384,13 +398,16 @@ scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
 ├── run_local.py             runs the plugin like the eval worker and prints a results table
 ├── demo.py                  three-stage demo: clean FP32 vs INT8, under CPU load, carbon intensity sources
-├── contract_snapshot.py     records the AISC contract (measure names, units, dimensions, report structure)
+├── contract_snapshot.py     records the AISC contracts (measure names, units, dimensions, report structure)
+├── fake_openai_server.py    a local OpenAI-compatible endpoint for tests, the LLM contract and demos
 └── check_power_meters.py    shows which power meters are visible (stdlib only; run in the eval worker)
 deploy/
 ├── docker-compose.energy.yml      AISC override: expose CPU energy counters (RAPL) on Linux hosts
-└── docker-compose.energy-gpu.yml  AISC override: expose NVIDIA GPUs (NVML)
+├── docker-compose.energy-gpu.yml  AISC override: expose NVIDIA GPUs (NVML)
+└── docker-compose.ollama.yml      AISC override: an Ollama LLM server next to the eval worker (measured LLM runs)
 tests/                       pytest suite (uses the sample-data generator)
-└── contract/baseline.json   the AISC contract that tests/test_contract.py checks against
+├── contract/baseline.json   the ONNX plugin's AISC contract that tests/test_contract.py checks against
+└── contract/llm_baseline.json  the LLM plugin's contract, built against the fake endpoint
 ```
 
 **Import rule:** the backend imports the plugin only to list it and build its forms, and it doesn't
@@ -429,3 +446,76 @@ from `from energy_footprint.core import measure` and `import energy_footprint.co
   share. Background load on the host still affects the results.
 - **Dynamic INT8 is not always faster.** For small models the per-call activation quantization can
   cost more than it saves (seen on Apple Silicon: INT8 used about 2× the energy of FP32).
+
+---
+
+## 9. The LLM plugin
+
+`LlmEnergyPlugin` ("LLM Energy & Carbon Footprint") measures an LLM behind an OpenAI-compatible endpoint
+per **output token** (or per request). Plan: `docs/sdlc/plan-r9-llm.md`.
+
+**Inputs.**
+- `llm`: an AISC LLM component. The worker passes its `endpoint_url`, the `model` picked for the run, and
+  the name of the project Secret holding its key, `secret_key`. The plugin reads the key with
+  `get_secret(secret_key)` and sends it only in the `Authorization` header to that endpoint.
+- `prompts` (optional): a dataset whose columns fill the *Prompt Template* (`{{column}}`); without it,
+  20 built-in generic prompts.
+
+**Measured or estimated: the user decides** with *Where the Model Runs*. The plugin can't tell from a URL
+where a model runs, and it never labels a run measured unless the user said so.
+
+```mermaid
+flowchart TD
+    start([evaluate]) --> warm["warm-up requests (not measured)"]
+    warm --> loc{"Where the Model Runs"}
+    loc -- "remote (default)" --> est["core.estimate: send every prompt, time each request;<br/>energy per request from EcoLogits<br/>(or the user's Wh per 1000 tokens)"]
+    est --> elab["estimated-per-token<br/>+ estimate_basis"]
+    loc -- same_machine --> idle["core.measure.idle_baseline:<br/>machine CPU and power, no requests"]
+    idle --> meas["core.measure in machine mode:<br/>CodeCarbon over the requests;<br/>contention from the idle baseline"]
+    meas --> mlab["measured-* / estimated-tdp<br/>+ idle figures"]
+    elab --> out([measures, 3 reports, monitoring event])
+    mlab --> out
+```
+
+**The estimate** (`core/estimate.py`, after
+[EcoLogits](https://ecologits.ai/latest/methodology/llm_inference/)):
+
+- GPU energy per output token: α·e^(β·B)·P + γ, in Wh, with P the active parameters in billions and the
+  batch B = 64.
+- GPUs: enough NVIDIA H100 80GB to hold 1.2 × P × 2 bytes, rounded up to a power of two.
+- Server without GPUs: 1.2 kW shared by 8 GPUs and the batch, over the generation time. That time is the
+  measured request latency, capped by EcoLogits' latency model, because the latency also contains
+  network and queueing time.
+- Request energy: PUE (1.2) × (server energy + GPUs × GPU energy).
+
+The size comes from the form or from an unambiguous model name (`llama3.2:3b` → 3). Otherwise the run asks
+for it. The carbon intensity is the user's or live value, else CodeCarbon's country average.
+
+**Why the idle baseline.** In machine mode the LLM server is another process, so "machine minus this
+process" would count the server's own work as background load. The plugin reads the idle machine first,
+judges contention on that, and subtracts the idle power: energy is reported above idle and gross. The
+gross energy covers the CPU package and RAM of the machine, so it includes every other process; the report
+says what share is idle draw.
+
+**Outputs.** Per-unit measures from `core/measures.py` `PER_UNIT_METRICS`:
+- Energy per Token (J) and Emissions per Token (µg CO2eq);
+- latency per request (s);
+- throughput (tokens/s);
+- request and token counts;
+- measured runs only: Gross Energy Consumed, Gross Energy per Token, Average Power, Idle Baseline Power,
+  Background CPU Load and Reliable Measurements.
+
+The interpretation report opens estimated runs with "Estimated, not measured" and the method's inputs. The
+monitoring export sends one event with `unit` `token` or `request`, per-unit metric keys and
+`estimate_basis`.
+
+**Secrets.** The LLM key is never sent anywhere but the LLM endpoint. When the project points the
+monitoring key or the Electricity Maps token at the same secret, that service gets nothing and the report
+says why.
+
+**Limitations.**
+- Non-streaming requests only, so no time to first token.
+- One model per run.
+- No answer quality: use the LLM Evaluation plugin on the same prompts.
+- GPU energy of a local server is counted only if CodeCarbon sees the GPU (NVML).
+
