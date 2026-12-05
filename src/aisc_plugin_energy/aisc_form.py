@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..core.quality import TaskType
+from .contract import TaskType
 
 __all__ = ["FORM_UI_SCHEMA", "ConfigForm", "TaskType", "TrackingMode"]
 

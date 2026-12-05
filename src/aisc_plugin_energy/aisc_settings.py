@@ -11,10 +11,10 @@ from typing import TYPE_CHECKING, Any
 
 from aisc_plugin_interface import ConfigCategory, ConfigValueType, project_config
 
-from ..core.carbon import valid_zone
+from .contract import valid_zone
 
 if TYPE_CHECKING:
-    from ..core.result import EvaluationOutput
+    from energy_footprint.core.result import EvaluationOutput
 
 DEFAULT_COUNTRY = "LUX"
 
@@ -190,7 +190,7 @@ class ProjectSettingsMixin:
         import uuid
         from importlib.metadata import PackageNotFoundError, version
 
-        from ..core.export import build_events, send_events
+        from energy_footprint.core.export import build_events, send_events
 
         try:
             plugin_version = version(PACKAGE_NAME)

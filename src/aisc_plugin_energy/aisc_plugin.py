@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import copy
+from typing import TYPE_CHECKING
 
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
@@ -13,15 +16,6 @@ from aisc_plugin_interface import (
 )
 from pydantic import ValidationError
 
-from ..adapters.onnx_tabular import OnnxModel
-from ..core.carbon import resolve_intensity
-from ..core.measure import TrackerSettings
-from ..core.measures import CONTENTION_SENSITIVE, METRICS, contention_error, idle_reached_text, measure_rows
-
-# Re-exported: the AISC contract's measure definitions live in core.measures
-__all__ = ["CONTENTION_SENSITIVE", "METRICS", "InferenceEnergyPlugin", "contention_error"]
-from ..core.report import interpret, report_json, summary_csv
-from ..core.result import EvaluationOutput, VariantOutput
 from .aisc_form import FORM_UI_SCHEMA, ConfigForm
 from .aisc_inputs import DataFrameProvider, OnnxModelProvider
 from .aisc_settings import (
@@ -32,6 +26,13 @@ from .aisc_settings import (
     ProjectSettingsMixin,
     project_settings,
 )
+from .contract import ONNX_METRIC_NAMES
+
+if TYPE_CHECKING:
+    from energy_footprint.adapters.onnx_tabular import OnnxModel
+    from energy_footprint.core.result import EvaluationOutput, VariantOutput
+
+__all__ = ["InferenceEnergyPlugin"]
 
 MODEL_INPUT = "model"
 DATASET_INPUT = "test-dataset"
@@ -141,9 +142,15 @@ class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigFor
     # ========================== Evaluation ==========================
 
     def evaluate(self, config_data: dict) -> EvaluationOutput:
-        from ..adapters.onnx_tabular import OnnxVariant, quantize_int8
-        from ..core.quality import TaskQuality
-        from ..core.run import measure_variants
+        # energy-footprint is imported here, not at module level: AISC lists the plugin without it installed
+        from energy_footprint.adapters.onnx_tabular import OnnxVariant, quantize_int8
+        from energy_footprint.core.carbon import resolve_intensity
+        from energy_footprint.core.measure import TrackerSettings
+        from energy_footprint.core.measures import idle_reached_text
+        from energy_footprint.core.quality import TaskQuality
+        from energy_footprint.core.quality import TaskType as CoreTaskType
+        from energy_footprint.core.result import EvaluationOutput
+        from energy_footprint.core.run import measure_variants
 
         config = self.validate_config_form_data(config_data)
         model: OnnxModel | None = self.get_input_data(MODEL_INPUT)
@@ -219,7 +226,7 @@ class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigFor
                 )
 
         # Scored after measuring, outside the tracker
-        quality = [TaskQuality(y_true, config.task_type)] if y_true is not None else []
+        quality = [TaskQuality(y_true, CoreTaskType(config.task_type.value))] if y_true is not None else []
 
         # build() creates each session and its feeds before the tracker starts
         output = EvaluationOutput(intensity=intensity, config=config, settings=settings, notes=notes)
@@ -251,7 +258,7 @@ class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigFor
 
     def _export_to_monitoring(self, output: EvaluationOutput, config: ConfigForm, model: OnnxModel, df) -> None:
         """Send one event per variant to the project's monitoring endpoint, if one is set. Never fails the run."""
-        from ..core.export import fingerprint
+        from energy_footprint.core.export import fingerprint
 
         def dataset() -> str:
             import pandas as pd
@@ -269,6 +276,8 @@ class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigFor
         )
 
     def _upload_reports(self, output: EvaluationOutput) -> None:
+        from energy_footprint.core.report import interpret, report_json, summary_csv
+
         # Markdown is rendered in the AISC artifacts section
         self.upload_artifact("results_interpretation.md", interpret(output).encode())
         self.upload_artifact("energy_summary.csv", summary_csv(output))
@@ -277,9 +286,11 @@ class InferenceEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[ConfigFor
     # ========================== Metrics ==========================
 
     def get_metrics(self) -> list[str]:
-        return list(METRICS)
+        return list(ONNX_METRIC_NAMES)
 
     def export_metrics(self, evaluation_output: EvaluationOutput) -> list[Measure]:
+        from energy_footprint.core.measures import measure_rows
+
         return [
             Measure(**{**row, "direction": MetricDirection(row["direction"])})
             for row in measure_rows(evaluation_output, quality_name="Model Quality")

@@ -12,7 +12,7 @@ import json
 import logging
 from pathlib import Path
 
-from energy_footprint import InferenceEnergyPlugin
+from aisc_plugin_energy import InferenceEnergyPlugin
 
 
 def main() -> None:

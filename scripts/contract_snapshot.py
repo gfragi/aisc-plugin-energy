@@ -25,7 +25,7 @@ from pathlib import Path
 from fake_openai_server import FakeOpenAIServer
 from make_sample_data import make_classification_sample, make_regression_sample
 
-from energy_footprint import InferenceEnergyPlugin, LlmEnergyPlugin
+from aisc_plugin_energy import InferenceEnergyPlugin, LlmEnergyPlugin
 
 BASELINE = Path(__file__).resolve().parent.parent / "tests" / "contract" / "baseline.json"
 LLM_BASELINE = BASELINE.with_name("llm_baseline.json")
