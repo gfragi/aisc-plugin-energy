@@ -1,7 +1,7 @@
 import pytest
 from make_sample_data import make_classification_sample, make_regression_sample
 
-from energy_footprint import InferenceEnergyPlugin
+from aisc_plugin_energy import InferenceEnergyPlugin
 
 # Keep measurements short in tests
 FAST_CONFIG = {"warmup_runs": 1, "repetitions": 3, "min_duration_seconds": 0.2, "idle_baseline_seconds": 2}

@@ -23,7 +23,7 @@ from pathlib import Path
 from aisc_plugin_interface import Measure
 from make_sample_data import make_classification_sample
 
-from energy_footprint import InferenceEnergyPlugin
+from aisc_plugin_energy import InferenceEnergyPlugin
 
 # Native runs see the whole desktop, whose idle load is often 10-25%; AISC uses the default 10%
 DEMO_THRESHOLD_PCT = 30.0

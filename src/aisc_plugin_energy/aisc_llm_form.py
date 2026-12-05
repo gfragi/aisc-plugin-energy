@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..adapters.openai_chat import DEFAULT_TEMPLATE
+from .contract import DEFAULT_TEMPLATE
 
 __all__ = ["LLM_FORM_UI_SCHEMA", "FunctionalUnit", "LlmConfigForm", "Location"]
 

@@ -1,6 +1,6 @@
 # Architecture: Inference Energy & Carbon Footprint plugin
 
-This plugin (`energy-footprint`) for the AISC platform measures how much energy an ONNX model uses to
+This plugin (package `aisc-plugin-energy`) for the AISC platform measures how much energy an ONNX model uses to
 make predictions on a test dataset, and how much CO2 that energy causes. It can also measure an INT8
 quantized copy of the model, so you can see whether quantization saves energy and what it costs in
 accuracy.
@@ -9,6 +9,11 @@ The same package has a second plugin, **LLM Energy & Carbon Footprint**, for an 
 OpenAI-compatible endpoint ([section 9](#9-the-llm-plugin)). Sections 2-6 describe the ONNX plugin; both
 share the measurement core, the carbon-intensity resolution, the project settings and the monitoring
 export.
+
+The measurement core, the ONNX and LLM adapters and the reports come from the
+[energy-footprint](https://github.com/gfragi/energy-footprint) package, pinned by Git tag; its
+`docs/ARCHITECTURE.md` describes the method in more detail, and its `docs/sdlc/` the design history. This
+document covers how the plugins use it inside AISC.
 
 It builds on the idea in the thesis prototype
 [energy-aware-logging-mechanism](https://github.com/neokol/energy-aware-logging-mechanism)
@@ -42,7 +47,7 @@ flowchart LR
         subgraph eval["Eval container (Linux)"]
             worker["Eval worker"]
             runtime["plugin_runtime.py<br/>(isolated venv)"]
-            plugin["energy-footprint<br/>plugin"]
+            plugin["aisc-plugin-energy<br/>plugin"]
         end
     end
     user --> webapp --> backend
@@ -265,7 +270,7 @@ An AISC evaluation can contain several plugins. Each gets its own inputs and run
 flowchart LR
     subgraph eval["One evaluation"]
         direction TB
-        e["energy-footprint<br/>measuring"]
+        e["energy plugin<br/>measuring"]
         p["performance plugin<br/>computing metrics"]
     end
     cpu[("Same CPU")]
@@ -360,40 +365,16 @@ flowchart TD
 ## 7. Code map
 
 ```
-src/energy_footprint/
-├── __init__.py              exports InferenceEnergyPlugin
-├── core/                    how we measure: no ONNX or AISC imports (enforced by tests/test_core_boundary.py)
-│   ├── measure.py           Workload protocol; PassRunner (warm-up, timed passes); CodeCarbon tracker, mode and
-│   │                        contention; idle_baseline() for work in another process
-│   ├── estimate.py          estimate(): timed passes without a tracker, energy from a model; llm_energy_wh()
-│   │                        (EcoLogits); results labelled estimated-per-<unit> with their basis
-│   ├── result.py            MeasurementResult, VariantOutput, EvaluationOutput, unit constants
-│   ├── carbon.py            carbon intensity resolution, Electricity Maps lookup, country average without a tracker
-│   ├── quality.py           QualityMetric protocol; Accuracy, R2, TaskQuality, MetricFunction; QualityResult
-│   ├── export.py            monitoring events (one per variant) and send_events(): POST with X-Api-Key, never raises
-│   ├── measures.py          METRICS and measure_rows(): the measures as rows (AISC names them "Model Quality",
-│   │                        the CLI by each metric), contention errors, Reliable Measurements;
-│   │                        PER_UNIT_METRICS and per_unit_measure_rows() for per-token / per-request runs
-│   ├── run.py               measure_variants(): build, measure and score each variant in turn; Comparison
-│   └── report.py            energy_summary.csv, energy_report.json, results_interpretation.md (INT8 verdict,
-│                            comparison of any variants, unit wording)
-├── adapters/                what we measure: model libraries inside functions only, no AISC (same test)
-│   ├── onnx_tabular.py      DataFrame → ONNX feeds, batching, OnnxModel and its INT8 copy,
-│   │                        OnnxWorkload (one unit = one predicted row), OnnxVariant ("fp32", "int8")
-│   ├── callable.py          any Python function as a workload: CallableVariant(name, fn, data, ...)
-│   └── openai_chat.py       an LLM behind an OpenAI-compatible endpoint: one request per prompt, output tokens
-│                            from `usage`; {{column}} prompt templates, built-in prompts, model-size guess
-└── frontends/               where it runs
-    ├── aisc_plugin.py       the AISC ONNX plugin: inputs, form logic, evaluate, metrics, charts
-    ├── aisc_llm_plugin.py   the AISC LLM plugin: llm + prompts inputs, estimate or measure, metrics, charts
-    ├── aisc_settings.py     project settings shared by both plugins, their checks, the monitoring send
-    ├── aisc_form.py         Pydantic config model behind the ONNX evaluation form
-    ├── aisc_llm_form.py     Pydantic config model behind the LLM evaluation form
-    ├── aisc_inputs.py       AISC input providers: CSV / Parquet → DataFrame, ONNX bytes → OnnxModel
-    └── cli.py               standalone runner: `energy-footprint measure file.py:variants` (no AISC imports);
-                             writes the three reports and measures.json
-examples/
-└── sklearn_batch_sizes.py   a scikit-learn model at three batch sizes, with Accuracy and a custom metric
+src/aisc_plugin_energy/
+├── __init__.py              exports InferenceEnergyPlugin and LlmEnergyPlugin (AISC finds them here)
+├── aisc_plugin.py           the AISC ONNX plugin: inputs, form logic, evaluate, metrics, charts
+├── aisc_llm_plugin.py       the AISC LLM plugin: llm + prompts inputs, estimate or measure, metrics, charts
+├── aisc_settings.py         project settings shared by both plugins, their checks, the monitoring send
+├── aisc_form.py             Pydantic config model behind the ONNX evaluation form
+├── aisc_llm_form.py         Pydantic config model behind the LLM evaluation form
+├── aisc_inputs.py           AISC input providers: CSV / Parquet → DataFrame, ONNX bytes → OnnxModel
+└── contract.py              the values the backend needs before energy-footprint is installed: metric names,
+                             task types, default prompt template, zone check (copies, checked by tests)
 scripts/
 ├── make_sample_data.py      sample MLP models (classification, regression) + held-out CSVs
 ├── run_local.py             runs the plugin like the eval worker and prints a results table
@@ -407,29 +388,20 @@ deploy/
 └── docker-compose.ollama.yml      AISC override: an Ollama LLM server next to the eval worker (measured LLM runs)
 tests/                       pytest suite (uses the sample-data generator)
 ├── contract/baseline.json   the ONNX plugin's AISC contract that tests/test_contract.py checks against
-└── contract/llm_baseline.json  the LLM plugin's contract, built against the fake endpoint
+├── contract/llm_baseline.json  the LLM plugin's contract, built against the fake endpoint
+└── test_contract_copies.py  contract.py matches the pinned energy-footprint; no early energy_footprint import
 ```
 
+From energy-footprint the plugins use `core.run.measure_variants()` (ONNX), `core.measure` and
+`core.estimate` (LLM), `core.carbon`, `core.measures` (measure rows), `core.report` (the three report files),
+`core.export` (monitoring events) and the `onnx_tabular` and `openai_chat` adapters.
+
 **Import rule:** the backend imports the plugin only to list it and build its forms, and it doesn't
-install the plugin's dependencies. So numpy, pandas, onnxruntime, CodeCarbon and requests are imported
-**inside functions**, never at module level. In `core/` and `adapters/`, `tests/test_core_boundary.py`
-checks this.
-
-**Core, adapters, frontends:** `core/` measures any `Workload` (`unit`, `prepare()`, `batches()`,
-`run(batch)` returning the units done), built by a `Variant` (`name`, `build()`). An adapter turns a kind
-of model into variants: ONNX (`adapters/onnx_tabular.py`) and any Python function
-(`adapters/callable.py`). A frontend runs core and adapters somewhere: the AISC plugin and the CLI, both
-through `core.run.measure_variants()`.
-
-Batch latencies: the exact count and total are always kept, and at most 100,000 individual latencies
-(a fixed-seed random sample past that), so very fast workloads don't produce huge reports. Mean latency
-and throughput use the exact totals; P95 is estimated from the sample when there is one. AISC finds the plugin through the package root
-(`energy_footprint.InferenceEnergyPlugin`), so the frontend's module path is free to change. The plan
-for the framework is in `docs/sdlc/`.
-
-`energy_footprint.core` exports the function `measure`, which hides the submodule of the same name
-from `from energy_footprint.core import measure` and `import energy_footprint.core.measure as x`. Use
-`from energy_footprint.core.measure import ...` for the module's other names.
+install the plugin's dependencies, energy-footprint included. So energy-footprint, numpy, pandas,
+onnxruntime, CodeCarbon and requests are imported **inside functions**, never at module level;
+`tests/test_contract_copies.py` and a CI step that imports the plugins with only aisc-plugin-interface
+installed check this. AISC finds the plugins through the package root (`aisc_plugin_energy.InferenceEnergyPlugin`,
+`aisc_plugin_energy.LlmEnergyPlugin`): the module folder must be named after the package.
 
 ---
 
@@ -452,7 +424,7 @@ from `from energy_footprint.core import measure` and `import energy_footprint.co
 ## 9. The LLM plugin
 
 `LlmEnergyPlugin` ("LLM Energy & Carbon Footprint") measures an LLM behind an OpenAI-compatible endpoint
-per **output token** (or per request). Plan: `docs/sdlc/plan-r9-llm.md`.
+per **output token** (or per request). Plan: `docs/sdlc/plan-r9-llm.md` in energy-footprint.
 
 **Inputs.**
 - `llm`: an AISC LLM component. The worker passes its `endpoint_url`, the `model` picked for the run, and
@@ -477,7 +449,7 @@ flowchart TD
     mlab --> out
 ```
 
-**The estimate** (`core/estimate.py`, after
+**The estimate** (energy-footprint's `core/estimate.py`, after
 [EcoLogits](https://ecologits.ai/latest/methodology/llm_inference/)):
 
 - GPU energy per output token: α·e^(β·B)·P + γ, in Wh, with P the active parameters in billions and the
@@ -497,7 +469,7 @@ judges contention on that, and subtracts the idle power: energy is reported abov
 gross energy covers the CPU package and RAM of the machine, so it includes every other process; the report
 says what share is idle draw.
 
-**Outputs.** Per-unit measures from `core/measures.py` `PER_UNIT_METRICS`:
+**Outputs.** Per-unit measures from energy-footprint's `core/measures.py` `PER_UNIT_METRICS`:
 - Energy per Token (J) and Emissions per Token (µg CO2eq);
 - latency per request (s);
 - throughput (tokens/s);

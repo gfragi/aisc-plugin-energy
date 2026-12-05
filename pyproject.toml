@@ -1,26 +1,15 @@
 [project]
-name = "energy-footprint"
+name = "aisc-plugin-energy"
 version = "0.1.0"
-description = "Plugin for measuring the energy consumption and carbon footprint of model inference"
+description = "AISC evaluation plugins that measure the energy consumption and carbon footprint of model inference"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "aisc-plugin-interface>=0.3.0",
-    # Not imported directly: requests trusts its CA bundle. Older bundles trust compromised emSign CAs
-    # (GHSA-6q48-6c7w-9gw2). A floor here, because the AISC worker installs without uv.lock.
-    "certifi>=2026.10.18",
-    "codecarbon>=3.3.1,<4",
-    "numpy>=2.4.1",
-    "onnx>=1.20.1",
-    "onnxruntime>=1.23.2,<2",
-    "pandas>=2.3.3",
-    "psutil>=6.0",
-    "requests>=2.32",
-    "scikit-learn>=1.8.0",
+    # The measurement core, pinned by Git tag. AISC installs it in each run's venv; the backend lists the plugins
+    # without it, so this package imports it inside functions only.
+    "energy-footprint @ git+https://github.com/gfragi/energy-footprint@v0.1.0",
 ]
-
-[project.scripts]
-energy-footprint = "energy_footprint.frontends.cli:main"
 
 [dependency-groups]
 dev = [

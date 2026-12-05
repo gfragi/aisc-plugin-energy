@@ -1,13 +1,11 @@
 # aisc-plugin-energy
 
-AISC evaluation plugin that measures inference energy and carbon footprint with CodeCarbon (today:
-tabular ONNX, FP32 vs INT8). Usage: `README.md`. Internals: `docs/ARCHITECTURE.md`.
+AISC evaluation plugins that measure inference energy and carbon footprint: Inference Energy (tabular ONNX,
+FP32 vs INT8) and LLM Energy (OpenAI-compatible endpoints). Usage: `README.md`. Internals:
+`docs/ARCHITECTURE.md`.
 
-## Current work
-
-Generalising into a core measurement framework with adapters. Read `docs/sdlc/intent.md` and
-`docs/sdlc/spec.md`. Work one spec step at a time: start in plan mode, write the approved plan to
-`docs/sdlc/plan-<step>.md` (sections: Files that change, Order of work, Risks, Proof), then build.
+The measurement core, adapters and CLI live in `gfragi/energy-footprint`, pinned by Git tag in
+`pyproject.toml`. Changes to how energy is measured go there; this repo holds the AISC side.
 
 ## Commands
 
@@ -16,12 +14,14 @@ Generalising into a core measurement framework with adapters. Read `docs/sdlc/in
 - `uv run ruff check . && uv run ruff format --check .`
 - `uv run python scripts/run_local.py datasets/classification_mlp.onnx datasets/classification_test.csv --target target --contention-threshold 30`
 - `uv run python scripts/demo.py --skip-contention`
-- `uv run energy-footprint measure examples/sklearn_batch_sizes.py:variants --contention-threshold 30`
 
 ## Conventions
 
-- Heavy imports (numpy, pandas, onnxruntime, codecarbon, requests) go inside functions.
-- `energy_footprint.InferenceEnergyPlugin` stays importable from the package root.
+- Heavy imports (numpy, pandas, onnxruntime, codecarbon, requests) and every `energy_footprint` import go
+  inside functions: the AISC backend lists the plugins without installing their dependencies. Values the
+  backend needs earlier are copies in `contract.py`, checked by `tests/test_contract_copies.py`.
+- `aisc_plugin_energy.InferenceEnergyPlugin` and `aisc_plugin_energy.LlmEnergyPlugin` stay importable from
+  the package root, and the module folder keeps the package's name (AISC's loader requires it).
 - Measure names, units, dimensions and report files are a public contract with AISC: do not change
   them without saying so.
 - Never weaken or delete an existing test to make a change pass.

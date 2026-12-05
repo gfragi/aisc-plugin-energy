@@ -9,7 +9,6 @@ import io
 import pandas as pd
 import pytest
 from conftest import FAST_CONFIG, load
-
 from energy_footprint.core.carbon import IntensitySource, resolve_intensity, valid_zone
 
 URL = "http://10.0.0.1:8088/v1/sandbox-results"

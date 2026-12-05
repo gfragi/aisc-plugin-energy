@@ -2,6 +2,10 @@
 endpoint, read with CodeCarbon when it runs on the same machine, estimated when it runs elsewhere.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
     ChartType,
@@ -14,13 +18,8 @@ from aisc_plugin_interface import (
 )
 from pydantic import ValidationError
 
-from ..core.carbon import resolve_intensity
-from ..core.measure import TrackerSettings
-from ..core.measures import idle_reached_text, per_unit_measure_rows, per_unit_metric_names
-from ..core.report import interpret, report_json, summary_csv
-from ..core.result import EvaluationOutput, VariantOutput
 from .aisc_inputs import DataFrameProvider
-from .aisc_llm_form import LLM_FORM_UI_SCHEMA, FunctionalUnit, LlmConfigForm, Location
+from .aisc_llm_form import LLM_FORM_UI_SCHEMA, LlmConfigForm, Location
 from .aisc_settings import (
     CPU_POWER_SETTING,
     DEFAULT_COUNTRY,
@@ -29,6 +28,10 @@ from .aisc_settings import (
     ProjectSettingsMixin,
     project_settings,
 )
+from .contract import LLM_METRIC_NAMES
+
+if TYPE_CHECKING:
+    from energy_footprint.core.result import EvaluationOutput
 
 LLM_INPUT = "llm"
 PROMPTS_INPUT = "prompts"
@@ -101,8 +104,14 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
     # ========================== Evaluation ==========================
 
     def evaluate(self, config_data: dict) -> EvaluationOutput:
-        from ..adapters.openai_chat import ChatEndpoint, ChatVariant, render_prompts
-        from ..core.export import fingerprint
+        # energy-footprint is imported here, not at module level: AISC lists the plugin without it installed
+        from energy_footprint.adapters.openai_chat import ChatEndpoint, ChatVariant, render_prompts
+        from energy_footprint.core.carbon import resolve_intensity
+        from energy_footprint.core.export import fingerprint
+        from energy_footprint.core.measure import TrackerSettings
+        from energy_footprint.core.measures import idle_reached_text
+        from energy_footprint.core.report import report_json, summary_csv
+        from energy_footprint.core.result import EvaluationOutput, VariantOutput
 
         config = self.validate_config_form_data(config_data)
         llm = self.get_llm_config(LLM_INPUT)
@@ -134,7 +143,7 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
         remote = config.location == Location.REMOTE
         estimate_pue = None
         if remote:
-            from ..core.estimate import DEFAULT_ESTIMATE_PUE
+            from energy_footprint.core.estimate import DEFAULT_ESTIMATE_PUE
 
             estimate_pue = DEFAULT_ESTIMATE_PUE
         settings = TrackerSettings(
@@ -223,9 +232,9 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
         return output
 
     def _estimate(self, workload, config: LlmConfigForm, model_name: str, settings, intensity, pue: float):
-        from ..adapters.openai_chat import guess_params_b
-        from ..core.carbon import country_average_g_per_kwh
-        from ..core.estimate import BATCH_SIZE, estimate, gpus_needed, llm_energy_wh
+        from energy_footprint.adapters.openai_chat import guess_params_b
+        from energy_footprint.core.carbon import country_average_g_per_kwh
+        from energy_footprint.core.estimate import BATCH_SIZE, estimate, gpus_needed, llm_energy_wh
 
         def tokens() -> int:
             return workload.last_reply.output_tokens if workload.last_reply is not None else 0
@@ -289,7 +298,7 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
         )
 
     def _measure(self, workload, config: LlmConfigForm, model_name: str, settings):
-        from ..core.measure import idle_baseline, measure
+        from energy_footprint.core.measure import idle_baseline, measure
 
         # After the warm-up requests, so progress doesn't go back
         done = config.warmup_requests / (config.warmup_requests + len(workload.prompts) * config.repetitions)
@@ -315,18 +324,18 @@ class LlmEnergyPlugin(ProjectSettingsMixin, BaseEvaluationPlugin[LlmConfigForm])
 
     @staticmethod
     def _interpretation(output: EvaluationOutput) -> str:
+        from energy_footprint.core.report import interpret
+
         return interpret(output, charts=False) + "\n" + "\n".join(CHART_GUIDE) + "\n"
 
     # ========================== Metrics ==========================
 
     def get_metrics(self) -> list[str]:
-        names = per_unit_metric_names(FunctionalUnit.TOKEN.value, measured=True)
-        for name in per_unit_metric_names(FunctionalUnit.REQUEST.value, measured=True):
-            if name not in names:
-                names.append(name)
-        return names
+        return list(LLM_METRIC_NAMES)
 
     def export_metrics(self, evaluation_output: EvaluationOutput) -> list[Measure]:
+        from energy_footprint.core.measures import per_unit_measure_rows
+
         return [
             Measure(**{**row, "direction": MetricDirection(row["direction"])})
             for row in per_unit_measure_rows(evaluation_output)

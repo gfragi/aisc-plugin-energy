@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from conftest import FAST_CONFIG, load
-
 from energy_footprint.core.carbon import IntensitySource
 
 # The ONNX plugin's runs here are 0.2 s, shorter than CodeCarbon's sampling: a real idle read on a busy desktop can
@@ -217,8 +216,8 @@ def test_contention_threshold_is_configurable(plugin, classification_sample):
 
 
 def test_energy_savings_unreliable_when_either_variant_contended():
+    from energy_footprint.core.measures import contention_error
     from energy_footprint.core.result import MeasurementResult
-    from energy_footprint.frontends.aisc_plugin import contention_error
 
     def result(variant, background):
         return MeasurementResult(variant, 1, 1, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 50.0, "estimated-tdp", False, background)

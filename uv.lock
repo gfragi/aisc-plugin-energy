@@ -14,6 +14,37 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "aisc-plugin-energy"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "aisc-plugin-interface" },
+    { name = "energy-footprint" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pyarrow" },
+    { name = "pytest" },
+    { name = "ruff" },
+    { name = "skl2onnx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aisc-plugin-interface", specifier = ">=0.3.0" },
+    { name = "energy-footprint", git = "https://github.com/gfragi/energy-footprint?rev=v0.1.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pyarrow", specifier = ">=23.0.1" },
+    { name = "pytest", specifier = ">=9.0.2" },
+    { name = "ruff", specifier = ">=0.15.7" },
+    { name = "skl2onnx", specifier = ">=1.20.0" },
+]
+
+[[package]]
 name = "aisc-plugin-interface"
 version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -415,9 +446,8 @@ wheels = [
 [[package]]
 name = "energy-footprint"
 version = "0.1.0"
-source = { editable = "." }
+source = { git = "https://github.com/gfragi/energy-footprint?rev=v0.1.0#df599f597fac44736de78ba1f4f2e4284580c46d" }
 dependencies = [
-    { name = "aisc-plugin-interface" },
     { name = "certifi" },
     { name = "codecarbon" },
     { name = "numpy" },
@@ -427,36 +457,6 @@ dependencies = [
     { name = "psutil" },
     { name = "requests" },
     { name = "scikit-learn" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pyarrow" },
-    { name = "pytest" },
-    { name = "ruff" },
-    { name = "skl2onnx" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aisc-plugin-interface", specifier = ">=0.3.0" },
-    { name = "certifi", specifier = ">=2026.10.18" },
-    { name = "codecarbon", specifier = ">=3.3.1,<4" },
-    { name = "numpy", specifier = ">=2.4.1" },
-    { name = "onnx", specifier = ">=1.20.1" },
-    { name = "onnxruntime", specifier = ">=1.23.2,<2" },
-    { name = "pandas", specifier = ">=2.3.3" },
-    { name = "psutil", specifier = ">=6.0" },
-    { name = "requests", specifier = ">=2.32" },
-    { name = "scikit-learn", specifier = ">=1.8.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pyarrow", specifier = ">=23.0.1" },
-    { name = "pytest", specifier = ">=9.0.2" },
-    { name = "ruff", specifier = ">=0.15.7" },
-    { name = "skl2onnx", specifier = ">=1.20.0" },
 ]
 
 [[package]]

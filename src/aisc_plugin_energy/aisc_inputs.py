@@ -1,18 +1,19 @@
 """AISC input providers: the evaluation's uploaded files as a DataFrame and an ONNX model."""
 
+from __future__ import annotations
+
 import io
 from typing import TYPE_CHECKING
 
 from aisc_plugin_interface import BaseInputProvider
 
-from ..adapters.onnx_tabular import OnnxModel
-
 if TYPE_CHECKING:
     import pandas as pd
+    from energy_footprint.adapters.onnx_tabular import OnnxModel
 
 
 class DataFrameProvider(BaseInputProvider):
-    def _read_data(self, file_content: bytes) -> "pd.DataFrame":
+    def _read_data(self, file_content: bytes) -> pd.DataFrame:
         import pandas as pd
 
         file_stream = io.BytesIO(file_content)
@@ -28,6 +29,7 @@ class DataFrameProvider(BaseInputProvider):
 
 class OnnxModelProvider(BaseInputProvider):
     def _read_data(self, file_content: bytes) -> OnnxModel:
+        from energy_footprint.adapters.onnx_tabular import OnnxModel
         from onnxruntime import InferenceSession
 
         # Fail early on invalid models instead of during measurement

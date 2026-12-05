@@ -19,6 +19,11 @@ OpenAI-compatible endpoint: energy and CO2 per output token, **measured** when t
 machine, **estimated** (and labelled so) when it runs elsewhere. See
 [Evaluating an LLM in AISC](#evaluating-an-llm-in-aisc).
 
+The measurement itself (idle baseline, timed passes, contention check, carbon intensity, reports) comes from
+**[energy-footprint](https://github.com/gfragi/energy-footprint)**, a library and CLI that also measures any
+Python model outside AISC. This repository is the AISC side: the two plugins, their forms and project
+settings, the monitoring export, and the AISC deploy overrides. It pins energy-footprint by Git tag.
+
 Based on the thesis prototype
 [energy-aware-logging-mechanism](https://github.com/neokol/energy-aware-logging-mechanism).
 For how it works inside, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
@@ -75,79 +80,12 @@ It builds a sample model and dataset in memory and runs the plugin in three stag
 The demo uses a 30% contention threshold, because a native run sees the whole desktop's idle load;
 AISC uses 10%. The reports of stages 1 and 2 are written to `output/demo/`.
 
-## Measure any Python model (standalone CLI)
+## Measure any Python model (outside AISC)
 
-For models that aren't ONNX, or that can't leave your machine (scikit-learn, TabPFN, an SDK, a
-request to a served model), write a function that returns the variants to compare, and run the CLI.
-It uses the same method as the AISC plugin and writes the same three report files, plus
-`measures.json`, the measures in the plugin's format. Only the reports need to be shared, not the model
-or the data.
-
-```python
-# my_variants.py
-from energy_footprint.adapters.callable import CallableVariant
-
-
-def variants():
-    model, X = load_my_model_and_test_data()
-    return [
-        CallableVariant("batch=1", model.predict, X, batch_size=1),
-        CallableVariant("batch=64", model.predict, X, batch_size=64),
-    ]
-```
-
-```bash
-uv run energy-footprint measure my_variants.py:variants --seconds 30 --out reports/
-uv run energy-footprint measure examples/sklearn_batch_sizes.py:variants   # a ready-made example
-```
-
-- **Variants** can differ in anything: batch size, model, precision, gallery size. The report compares
-  each with the first and names the one with the lowest energy.
-- **Units**: one unit is one item of `data` by default ("inference"). For other work, set `unit` and
-  `count`, e.g. `CallableVariant("1:N", search, probes, unit="search")`. The report then says "per
-  search". The CSV and JSON keep their usual keys (`energy_uj_per_inference` means "per unit"), and the
-  JSON adds `"unit": "search"`.
-- **Not measured**: building each variant, its optional `prepare` hook, and the warm-up passes.
-- **Options**: `--seconds`, `--repetitions`, `--warmup`, `--contention-threshold` (use 20-30 on a busy
-  desktop), `--country`, `--intensity`, `--pue`, `--cpu-power`, `--out`. Live carbon intensity is used
-  when `ELECTRICITY_MAPS_API_TOKEN` and `ELECTRICITY_MAPS_ZONE` are set.
-- **Very fast functions**: the harness's own work, timing each call, is about 0.3 µs per call on a
-  laptop. For a function that takes about 1 µs or less, that overhead is a large share of the measured
-  energy. Give each call more work, e.g. a larger `batch_size`.
-
-### Quality metrics
-
-To weigh energy against quality, return a `Comparison` with the metrics to score each variant with.
-Metrics run after measuring, so they don't count towards energy.
-
-```python
-from energy_footprint.core import Accuracy, Comparison, MetricFunction
-
-
-def variants():
-    model, X, y = load_my_model_and_test_data()
-    return Comparison(
-        [CallableVariant(f"batch={n}", model.predict, X, batch_size=n) for n in (1, 64)],
-        quality=[
-            Accuracy(y),  # built in, like R2(y); uses workload.predict()
-            MetricFunction("FNMR@FMR=1e-4", my_fnmr, higher_is_better=False, negligible=0.001),
-        ],
-    )
-```
-
-- **Your own metric**: `MetricFunction(name, fn)`, where `fn(workload)` returns a number.
-  `workload.predict()` runs the variant's function over all its data, or your code can do its own
-  evaluation. Any object with `name` and `score(workload)` works too.
-- **Direction and tolerance**: `higher_is_better=False` for error rates such as FNMR. `negligible` is the
-  change too small to matter (default 0.01, right for accuracy). The verdicts use both: for FNMR, an
-  increase counts as a drop in quality.
-- **Several metrics**: the first is the primary one. It fills `quality_metric` / `quality_score` and
-  drives the comparison. Each metric appears under its own name in `measures.json`, the extra
-  `quality_2_*` CSV columns, the JSON `qualities` list, and the report's "Quality metrics" table.
-- **Failures**: a metric that throws is logged and left out of that variant, and the report says so.
-  The energy results are kept.
-
-The target file is imported and run like `python my_variants.py`, so only point the CLI at code you trust.
+For models that aren't ONNX, or that can't leave your machine, use the
+[energy-footprint](https://github.com/gfragi/energy-footprint) CLI: it measures the same way as these plugins
+and writes the same report files. It is installed here as a dependency, so `uv run energy-footprint measure
+my_variants.py:variants` works from this repo too; see its README for how to write `my_variants.py`.
 
 ## Using it in AISC
 
@@ -176,9 +114,14 @@ services:
 
 Don't use a symlink: Docker doesn't follow links that point outside the mounted folder.
 
+Each evaluation run installs the plugin with its dependencies in a fresh venv, including
+`energy-footprint` from its Git tag on GitHub, so the eval worker needs to reach github.com. The backend
+lists the plugins without installing anything, which is why this package imports energy-footprint only
+inside functions.
+
 Then start AISC and, in the webapp:
 
-1. Enable **Inference Energy & Carbon Footprint** (package `energy-footprint`) on a project.
+1. Enable **Inference Energy & Carbon Footprint** (package `aisc-plugin-energy`) on a project.
 2. Optionally, set project-wide values such as your country or carbon intensity. On the plugin's
    config page these appear under **Project Configuration** as dropdowns, which stay empty until the
    project has a value: create one under **Settings → Configuration data → Variables** (or
@@ -209,7 +152,7 @@ that explains the run in plain language:
 
 ## Evaluating an LLM in AISC
 
-Enable **LLM Energy & Carbon Footprint** (same package, `energy-footprint`) on a project. It sends prompts
+Enable **LLM Energy & Carbon Footprint** (same package, `aisc-plugin-energy`) on a project. It sends prompts
 to an LLM behind an OpenAI-compatible endpoint (OpenAI, vLLM, Ollama, llama.cpp, ...) and reports energy
 and emissions per output token (or per request), with latency, throughput and token counts.
 
@@ -531,5 +474,12 @@ plugin without a model: `uv run python scripts/fake_openai_server.py --port 8099
 `http://127.0.0.1:8099/v1`). The AISC contract has two baselines, `tests/contract/baseline.json` (ONNX)
 and `tests/contract/llm_baseline.json`; `scripts/contract_snapshot.py --check` compares both.
 
-Keep heavy imports (numpy, pandas, onnxruntime, codecarbon, requests) **inside functions**. The AISC
-backend imports the plugin to build its forms without installing these dependencies.
+Keep heavy imports (numpy, pandas, onnxruntime, codecarbon, requests) and every `energy_footprint` import
+**inside functions**. The AISC backend imports the plugin to build its forms without installing these
+dependencies. The few values it needs before that (metric names, task types, the default prompt template,
+the zone check) are copies in `src/aisc_plugin_energy/contract.py`; `tests/test_contract_copies.py` checks
+them against the pinned energy-footprint.
+
+**Moving to a new energy-footprint release:** change the tag in `pyproject.toml`, run `uv lock`, then
+`uv run pytest`. A failing `test_contract_copies.py` means a copy in `contract.py` needs updating; a failing
+`test_contract.py` means the AISC contract changed.

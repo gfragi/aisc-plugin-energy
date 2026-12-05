@@ -4,10 +4,10 @@ import json
 import logging
 
 import pytest
+from energy_footprint.adapters.openai_chat import DEFAULT_PROMPTS, ChatError
 from fake_openai_server import FakeOpenAIServer
 
-from energy_footprint import InferenceEnergyPlugin, LlmEnergyPlugin
-from energy_footprint.adapters.openai_chat import DEFAULT_PROMPTS, ChatError
+from aisc_plugin_energy import InferenceEnergyPlugin, LlmEnergyPlugin
 
 LLM_KEY = "llm-key-not-real"
 MONITORING_KEY = "monitoring-key-not-real"
