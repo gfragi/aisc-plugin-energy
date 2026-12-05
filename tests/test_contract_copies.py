@@ -65,7 +65,11 @@ def _module_level_imports(tree: ast.Module) -> set[str]:
                 if not (isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"):
                     visit(node.body)
                 visit(node.orelse)
-            elif isinstance(node, (ast.ClassDef, ast.Try, ast.With)):
+            elif isinstance(node, ast.Try):
+                visit(node.body + node.orelse + node.finalbody)
+                for handler in node.handlers:
+                    visit(handler.body)
+            elif isinstance(node, (ast.ClassDef, ast.With)):
                 visit(node.body)
 
     visit(tree.body)
